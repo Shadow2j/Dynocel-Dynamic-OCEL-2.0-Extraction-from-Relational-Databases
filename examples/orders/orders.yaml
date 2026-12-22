@@ -1,0 +1,81 @@
+# Contoh spec: order dan pembayaran, satu database, dua tenant.
+spec_format: 1
+mapping: orders
+version: 1.0.0
+
+source:
+  database: APP_DB_URL       # nama env var berisi URL PostgreSQL
+  schema: public
+  demo: demo.py:build        # opsional: <file relatif terhadap spec>:<fungsi>
+
+history:                     # tabel -> primary key; versi barisnya disimpan oleh `run --pull`
+  orders: id
+
+tenant:
+  param: tenant_id
+  filters:
+    customers: tenant_id = :tenant
+    orders: tenant_id = :tenant
+    orders__hist: tenant_id = :tenant
+    payments: tenant_id = :tenant
+
+ignore:
+  - {table: migrations, reason: "riwayat migrasi, bukan proses bisnis"}
+
+objects:
+  Customer:
+    reference: true          # master data: dibuang bila tidak dipakai event mana pun
+    sql: SELECT oid('cus', id) AS oid, name FROM customers
+  Order:
+    sql: SELECT oid('so', id) AS oid, code FROM orders__hist WHERE _last
+  Payment:
+    sql: SELECT oid('pay', id) AS oid, amount FROM payments
+
+events:
+  Create Order:
+    sql: |
+      SELECT oid('e_order', id) AS eid, created_at AS time,
+             oid('so', id) AS so, oid('cus', customer_id) AS cus
+      FROM orders__hist WHERE _last
+    e2o:
+      - {column: so, type: Order, qualifier: subject}
+      - {column: cus, type: Customer, qualifier: ordered by}
+
+  Receive Payment:
+    # kode order hanya unik per tenant, jadi JOIN ikut mencocokkan tenant_id
+    sql: |
+      SELECT oid('e_pay', p.id) AS eid, p.paid_at AS time, p.amount,
+             oid('pay', p.id) AS pay, oid('so', o.id) AS so
+      FROM payments p
+      JOIN orders o ON o.code = p.order_code AND o.tenant_id = p.tenant_id
+    attributes: [amount]
+    e2o:
+      - {column: pay, type: Payment, qualifier: subject}
+      - {column: so, type: Order, qualifier: settles}
+
+  Cancel Order:
+    sql: |
+      SELECT oid('e_cancel', id) AS eid, updated_at AS time, oid('so', id) AS so
+      FROM orders WHERE status = 'Cancelled'
+    e2o:
+      - {column: so, type: Order, qualifier: subject}
+
+  Delete Order:
+    # hard delete hanya terlihat lewat --pull; waktu = pull pertama tanpa baris itu
+    sql: |
+      SELECT oid('e_delete', id) AS eid, _pulled_at AS time, oid('so', id) AS so
+      FROM orders__hist WHERE _op = 'D' AND _last
+    e2o:
+      - {column: so, type: Order, qualifier: subject}
+
+o2o:
+  - source: Payment
+    target: Order
+    qualifier: pays
+    sql: |
+      SELECT oid('pay', p.id) AS src, oid('so', o.id) AS tgt
+      FROM payments p
+      JOIN orders o ON o.code = p.order_code AND o.tenant_id = p.tenant_id
+
+object_changes:
+  - {object_type: Order, field: status, from_event: Cancel Order, object_column: so, value: Cancelled}

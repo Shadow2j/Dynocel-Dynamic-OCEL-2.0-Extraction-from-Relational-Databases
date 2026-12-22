@@ -1,0 +1,12 @@
+__pycache__/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+
+# state dan log hasil ekstraksi: berisi data sumber
+output/
+
+# kredensial DB
+*.env

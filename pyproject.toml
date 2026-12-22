@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dynocel"
+version = "0.1.0"
+description = "Dynocel: Dynamic OCEL 2.0 Extraction from Relational Databases"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["pandas>=2.0", "PyYAML>=6.0", "psycopg2-binary>=2.9"]
+
+[project.optional-dependencies]
+export = ["pm4py>=2.7"]
+test = ["pm4py>=2.7", "pytest>=8"]
+
+[project.scripts]
+dynocel = "dynocel.cli:main"
+
+[tool.setuptools]
+packages = ["dynocel"]
