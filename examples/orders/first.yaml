@@ -1,0 +1,17 @@
+# The smallest useful spec: one object type and one event type. See docs/write-a-spec.md.
+spec_format: 1
+mapping: first
+version: 1.0.0
+
+source:
+  database: APP_DB_URL
+
+objects:
+  Order:
+    sql: SELECT oid('so', id) AS oid, code FROM orders
+
+events:
+  Create Order:
+    sql: SELECT oid('e_order', id) AS eid, created_at AS time, oid('so', id) AS so FROM orders
+    e2o:
+      - {column: so, type: Order, qualifier: subject}

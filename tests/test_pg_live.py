@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
+from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
@@ -102,6 +103,15 @@ def test_schema_check_without_demo_in_other_schema(db, capsys):
     assert r["changes"][0]["target"].endswith("orders.status")
     cur.execute("ALTER TABLE retail.orders RENAME COLUMN updated_at TO changed_at")
     assert _check(capsys, spec, env)["status"] == "breaking"
+
+
+def test_example_database_matches_demo_data(db):
+    example = Path(__file__).resolve().parents[1] / "examples" / "orders"
+    db[0].execute((example / "db" / "01_schema.sql").read_text(encoding="utf-8"))
+    spec = engine.load_spec(example / "orders.yaml")
+    live = engine.extract(spec, engine.load_postgres(db[1])).frames
+    demo = engine.extract(spec, engine.load_demo(spec)).frames
+    assert {k: v.to_csv() for k, v in live.items()} == {k: v.to_csv() for k, v in demo.items()}
 
 
 def test_pull_records_only_real_changes(db, tmp_path):

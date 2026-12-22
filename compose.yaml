@@ -1,0 +1,28 @@
+# Runnable example: PostgreSQL with sample data + Dynocel. See docs/getting-started.md.
+name: dynocel-example
+
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_PASSWORD: example-only
+    volumes:
+      - ./examples/orders/db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # over TCP: the server that runs the init scripts only listens on a socket
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d shop"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  dynocel:
+    build: .
+    image: dynocel
+    user: "${DYNOCEL_UID:-1000}"
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      APP_DB_URL: postgresql://dynocel_reader:example-only@db:5432/shop
+    volumes:
+      - ./examples/orders:/work

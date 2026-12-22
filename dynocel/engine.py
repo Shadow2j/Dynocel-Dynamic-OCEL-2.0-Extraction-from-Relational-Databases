@@ -320,7 +320,10 @@ def load_demo(spec: dict) -> Dict[str, pd.DataFrame]:
 def connect(database_url: str):
     """Connect to a source DB. Forced read-only; all queries see the same snapshot of the DB."""
     import psycopg2
-    con = psycopg2.connect(database_url)
+    try:
+        con = psycopg2.connect(database_url)
+    except psycopg2.OperationalError as e:
+        raise SpecError(f"cannot connect to the database: {e}".strip()) from e
     con.set_session(readonly=True, isolation_level="REPEATABLE READ")
     return con
 

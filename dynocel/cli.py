@@ -23,6 +23,6 @@ def main(argv=None) -> int:
     module = importlib.import_module(f".{COMMANDS[argv[0]][0]}", __package__)
     try:
         return module.main(argv[1:])
-    except SpecError as e:
+    except (SpecError, FileNotFoundError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2

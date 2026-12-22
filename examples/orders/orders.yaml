@@ -56,7 +56,7 @@ events:
   Cancel Order:
     sql: |
       SELECT oid('e_cancel', id) AS eid, updated_at AS time, oid('so', id) AS so
-      FROM orders WHERE status = 'Cancelled'
+      FROM orders__hist WHERE _last AND status = 'Cancelled'
     e2o:
       - {column: so, type: Order, qualifier: subject}
 

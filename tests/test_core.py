@@ -20,7 +20,7 @@ EXAMPLE = ROOT / "examples" / "orders"
 def app(tmp_path):
     """An editable copy of the example: (spec, state folder, function that changes the demo schema)."""
     d = tmp_path / "app"
-    shutil.copytree(EXAMPLE, d, ignore=shutil.ignore_patterns("__pycache__", "output"))
+    shutil.copytree(EXAMPLE, d, ignore=shutil.ignore_patterns("__pycache__", "output", "*.approved.yaml"))
 
     def mutate(code: str):
         src = (EXAMPLE / "demo.py").read_text(encoding="utf-8").replace("def build():", "def original():")
@@ -119,7 +119,7 @@ def test_history_keeps_deleted_rows(spec, tmp_path):
     after = {**data, "orders": data["orders"].query("id != 2")}
     assert history.record(spec, after, hub, "2026-02-02") == {"orders": {"I": 0, "U": 0, "D": 1}}
     ev = engine.extract(spec, after, history=hub).frames["events"].set_index("ocel:eid")["ocel:timestamp"]
-    assert str(ev["e_delete_2"]).startswith("2026-02-02") and "e_order_2" in ev.index
+    assert str(ev["e_delete_2"]).startswith("2026-02-02") and {"e_order_2", "e_cancel_2"} <= set(ev.index)
 
 
 def test_null_in_other_row_is_not_a_change(tmp_path):
@@ -176,6 +176,8 @@ def test_new_table_proposal_uses_declared_keys(app, capsys):
     assert add["verification"]["ok"], add["verification"]
     assert add["verification"]["counts"]["new_event_types"] == {"Shipment Created": 1}
     assert add["ops"][0]["tenant_filter"] == "tenant_id = :tenant"
+    # the FK reaches Order although its rule reads orders__hist
+    assert [(r["source"], r["target"]) for r in add["ops"][0]["o2o"]] == [("Shipment", "Order")]
 
 
 def test_stale_rename_does_not_hide_breaking(spec):
@@ -207,6 +209,27 @@ def test_cli_errors_are_short(app, capsys, monkeypatch):
     assert cli.main(["check", "--spec", str(path), "--state", str(state)]) == 2
     assert "APP_DB_URL" in capsys.readouterr().err
     assert cli.main(["no-such-command"]) == 2
+    assert cli.main(["run", "--spec", str(path.with_name("nope.yaml"))]) == 2
+    assert "nope.yaml" in capsys.readouterr().err
+    monkeypatch.setenv("APP_DB_URL", "postgresql://u:secret@localhost:1/x")
+    assert cli.main(["check", "--spec", str(path), "--state", str(state)]) == 2
+    err = capsys.readouterr().err
+    assert "cannot connect to the database" in err and "secret" not in err
+
+
+def test_review_text_output(app, capsys):
+    path, state, mutate = app
+    args = ["--spec", str(path), "--state", str(state), "--demo"]
+    cli.main(["check", *args, "--save"])
+    mutate("    data['payments'] = data['payments'].rename(columns={'order_code': 'order_ref'})")
+    pid = _json(capsys, "review", "propose", *args)["proposals"][0]["id"]
+    assert cli.main(["review", "list", "--text", *args]) == 0
+    out = capsys.readouterr().out
+    assert pid in out and "pending" in out and "ok   SQL can run" in out
+    cli.main(["review", "approve", pid, "--text", *args])
+    assert "approved: Map new column payments.order_ref" in capsys.readouterr().out
+    cli.main(["review", "approve", pid, "--text", *args])
+    assert capsys.readouterr().out.startswith("ERROR: Proposal not found")
 
 
 def test_core_has_no_application_names():

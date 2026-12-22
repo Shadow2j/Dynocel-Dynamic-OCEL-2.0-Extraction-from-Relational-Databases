@@ -10,7 +10,7 @@
 The base spec (hand-written, commented) is never overwritten: active spec = base spec + overlay
 patches in order (`load_active_spec`). The overlay is the version registry.
 
-CLI, all output is one line of JSON:
+CLI, output is one line of JSON (`--text` for people):
     dynocel review list    --spec app.yaml
     dynocel review propose --spec app.yaml --dotenv .env
     dynocel review approve <id> --spec app.yaml --dotenv .env --reviewer alice
@@ -174,8 +174,9 @@ def table_objects(spec: dict) -> Dict[str, tuple]:
     out = {}
     for name, o in spec["objects"].items():
         m, f = _OID_RE.search(o["sql"]), _FROM_RE.search(o["sql"])
-        if m and f and f.group(1) not in out:
-            out[f.group(1)] = (name, m.group(1))
+        table = f and f.group(1).removesuffix(engine.HIST)     # foreign keys name the base table
+        if m and f and table not in out:
+            out[table] = (name, m.group(1))
     return out
 
 
@@ -506,6 +507,21 @@ def add_source_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--state", default="output", help="folder for baseline, proposals, history and logs (default ./output)")
 
 
+def format_text(res: dict) -> str:
+    if "proposals" not in res:
+        p = res.get("proposal", {})
+        lines = [f"ERROR: {res['error']}" if "error" in res else
+                 f"{p['status']}: {p['title']}" + (f" (mapping is now v{res['version']})" if "version" in res else "")]
+        items = [p] if "error" in res and p else []
+    else:
+        lines, items = [f"mapping v{res['version']}, {len(res['proposals'])} proposal(s)"], res["proposals"]
+    for p in items:
+        lines.append(f"\n{p['id']}  {p['status']}  {p['title']}")
+        lines += [f"    {'ok  ' if c['ok'] else 'FAIL'} {c['name']}: {c['detail']}" for c in p["verification"]["checks"]]
+    lines += [f"\nno automatic proposal for {u['key']}: {u['reason']}" for u in res.get("unhandled", [])]
+    return "\n".join(lines)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="dynocel review", description="Proposed mapping patches + human review")
     ap.add_argument("action", choices=["list", "propose", "approve", "reject"])
@@ -513,6 +529,7 @@ def main(argv=None) -> int:
     add_source_args(ap)
     ap.add_argument("--reviewer", default="unknown")
     ap.add_argument("--reason", default="")
+    ap.add_argument("--text", action="store_true", help="readable output instead of JSON")
     a = ap.parse_args(argv)
     if a.action in ("approve", "reject") and not a.id:
         ap.error(f"{a.action} needs a proposal <id> (see `dynocel review list`)")
@@ -525,6 +542,6 @@ def main(argv=None) -> int:
         res = cmd_approve(st, a.id, a.reviewer, a.dotenv)
     else:
         res = cmd_reject(st, a.id, a.reviewer, a.reason, a.dotenv)
-    print(json.dumps(res, ensure_ascii=False, default=str))
+    print(format_text(res) if a.text else json.dumps(res, ensure_ascii=False, default=str))
     return 0
 

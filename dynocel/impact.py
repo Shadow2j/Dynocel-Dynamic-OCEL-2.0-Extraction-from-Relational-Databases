@@ -79,5 +79,5 @@ def format_report(impacts: List[dict]) -> str:
         ch = i["change"]
         target = ch["table"] + (f".{ch['column']}" if ch["column"] else "")
         extra = f"  -> {', '.join(i['affected'])}" if i["class"] == BREAKING else ""
-        lines.append(f"{i['class']:9} {ch['kind']:20} {target:36} {i['reason']}{extra}")
+        lines.append(f"{i['class']:11} {ch['kind']:20} {target:36} {i['reason']}{extra}")
     return "\n".join(lines)

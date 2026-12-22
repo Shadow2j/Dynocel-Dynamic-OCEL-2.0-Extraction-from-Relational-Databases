@@ -7,23 +7,40 @@ person to approve.
 Status: 0.1.0, not stable yet. Tested on two systems with different shapes: a point-of-sale application with one
 database, and a microservice ERP with 8 databases (3 process flows).
 
-## Install
+## Quick start
+
+With [Docker](https://docs.docker.com/get-docker/), from the root of this repository:
 
 ```bash
-pip install -e ".[export]"     # pm4py is used to write the log files
+docker compose run --rm dynocel run --spec orders.yaml
+docker compose run --rm dynocel trace --db output/orders.sqlite --oid so_1
 ```
+
+This starts a sample PostgreSQL database, extracts its log to `examples/orders/output/orders.sqlite`, and prints the
+events of one order.
+
+## Documentation
+
+| Document | Content |
+|---|---|
+| [Getting started](docs/getting-started.md) | Tutorial: extract a log, change the schema, approve a fix, use your own database |
+| [Write a spec](docs/write-a-spec.md) | Map your own tables step by step |
+| [Architecture](docs/architecture.md) | Components, data flow, files, design decisions, limits |
+| [Troubleshooting](docs/troubleshooting.md) | Error messages and exit codes |
+
+## Install without Docker
 
 Requires Python 3.10 or newer.
 
-## Try it without a database
-
 ```bash
+pip install -e ".[export]"     # pm4py is used to write the log files
 cd examples/orders
-dynocel run   --spec orders.yaml --demo
-dynocel trace --db output/demo/orders.sqlite --oid so_1
+dynocel run --spec orders.yaml --demo     # sample data, no database needed
 ```
 
-## Use it with PostgreSQL
+The Docker image uses the exact versions in `requirements.lock`; `pip` installs the newest compatible ones.
+
+## Commands
 
 Put the variables named in the spec in a `.env` file, for example `APP_DB_URL=postgresql://user:pass@host:5432/db`.
 A user with `SELECT` rights is enough; connections are always opened read-only.
@@ -40,20 +57,11 @@ A user with `SELECT` rights is enough; connections are always opened read-only.
 | `dynocel trace --db log.sqlite [--oid so_1]` | trace of one object |
 
 `--state DIR` sets the folder for the baseline, proposals, history and logs (default `./output`). With `--demo`,
-everything is kept apart in `<state>/demo/`.
+everything is kept apart in `<state>/demo/`. Add `--text` to `review` for readable output instead of JSON.
 
 **Do not delete `history.sqlite`.** Rows that were deleted or overwritten in the source database survive only there.
 
-### Schema change classes
-
-| Class | Meaning |
-|---|---|
-| `BREAKING` | a rule reads a table or column that was dropped, renamed or changed type |
-| `OPPORTUNITY` | new structure that could be mapped: a table with a time column, a foreign key, a new time column |
-| `DRIFT` | a new value in a column that rules filter on |
-| `NEUTRAL` | no effect on the mapping |
-
-## Writing a spec
+## Spec reference
 
 Full example: [`examples/orders/orders.yaml`](examples/orders/orders.yaml).
 

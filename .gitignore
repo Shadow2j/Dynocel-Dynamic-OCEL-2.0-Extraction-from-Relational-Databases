@@ -10,3 +10,6 @@ output/
 
 # DB credentials
 *.env
+
+# patches approved while following docs/getting-started.md
+examples/**/*.approved.yaml
