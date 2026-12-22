@@ -1,19 +1,19 @@
-"""Pull inkremental: histori versi baris per pull (append-only).
+"""Incremental pull: row version history per pull (append-only).
 
-DB sumber hanya menyimpan keadaan terakhir. Setiap `record()` membandingkan
-isi tabel yang terdaftar di `spec.history` ({tabel: kolom PK}) dengan versi
-terakhir di hub SQLite, lalu menambah versi baru untuk baris yang berubah
-(`_op` I/U) atau hilang (`_op` D = hard delete; isi baris = versi sebelumnya).
-Pendekatan hub append-only mengikuti Bosmans dkk. (Stack't), bukan CDC.
+A source DB only holds the latest state. Each `record()` compares the tables
+listed in `spec.history` ({table: PK column}) with their latest version in a
+SQLite hub and appends a new version for rows that changed (`_op` I/U) or
+disappeared (`_op` D = hard delete; row content = previous version).
+The append-only hub follows Bosmans et al. (Stack't); it is not CDC.
 
-`frames()` menyajikan histori ke engine sebagai tabel `<tabel>__hist` dengan
-kolom meta `_ver`, `_op`, `_pulled_at`, `_last` (1 = versi terbaru per PK) +
-kolom baris. Tanpa hub, histori = keadaan sekarang (satu versi per baris),
-jadi spec yang membaca `__hist` tetap jalan pada --demo / run sekali.
+`frames()` exposes the history to the engine as `<table>__hist` tables with the
+meta columns `_ver`, `_op`, `_pulled_at`, `_last` (1 = latest version per PK)
+plus the row columns. Without a hub, history = current state (one version per
+row), so specs that read `__hist` still work with --demo or a single run.
 
-Keterbatasan: perubahan di antara dua pull yang berurutan tidak terlihat
-(hanya versi saat pull); waktu hard delete = waktu pull yang pertama kali
-tidak menemukan baris (batas atas).
+Limitations: changes between two consecutive pulls are not visible (only the
+version at pull time); the time of a hard delete is that of the first pull that
+no longer finds the row (an upper bound).
 """
 from __future__ import annotations
 
@@ -45,17 +45,17 @@ def _rows(df: pd.DataFrame, pk) -> Dict[str, str]:
 
 
 def record(spec: dict, data: Dict[str, pd.DataFrame], path, pulled_at=None) -> Dict[str, dict]:
-    """Simpan satu pull ke hub. Kembalikan {tabel: {I: n, U: n, D: n}}."""
+    """Store one pull in the hub. Returns {table: {I: n, U: n, D: n}}."""
     pulled_at = _fmt_ts(pulled_at if pulled_at is not None else pd.Timestamp.now(tz="UTC"))
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(path))
     stats = {}
     try:
-        with con:   # satu transaksi: pull gagal di tengah -> hub tidak setengah
+        with con:   # one transaction: a failed pull leaves no partial hub
             con.execute(DDL)
             for t, pk in (spec.get("history") or {}).items():
                 if t not in data:
-                    continue   # tabel tidak termuat: jangan anggap semua barisnya dihapus
+                    continue   # table not loaded: do not treat all its rows as deleted
                 cur = _rows(data[t], pk)
                 last = {k: (v, op, row) for k, v, op, row in con.execute(
                     "SELECT pk, ver, op, row FROM versions v WHERE tbl = ? AND ver = "
@@ -65,7 +65,7 @@ def record(spec: dict, data: Dict[str, pd.DataFrame], path, pulled_at=None) -> D
                     prev = last.get(k)
                     if prev is None:
                         new.append((t, k, 1, "I", pulled_at, row))
-                    # bandingkan nilai, bukan teks: 1 dan 1.0 (hub lama) adalah nilai yang sama
+                    # compare values, not text: 1 and 1.0 (older hubs) are the same value
                     elif prev[1] == "D" or (prev[2] != row and json.loads(prev[2]) != json.loads(row)):
                         new.append((t, k, prev[0] + 1, "U", pulled_at, row))
                 for k, (ver, op, row) in last.items():
@@ -79,7 +79,7 @@ def record(spec: dict, data: Dict[str, pd.DataFrame], path, pulled_at=None) -> D
 
 
 def frames(spec: dict, data: Dict[str, pd.DataFrame], path=None) -> Dict[str, pd.DataFrame]:
-    """{<tabel>__hist: df} untuk setiap tabel di spec.history."""
+    """{<table>__hist: df} for every table in spec.history."""
     hist = spec.get("history") or {}
     renames = spec.get("source", {}).get("renames", {}) or {}
     use_hub = path is not None and Path(path).exists()
@@ -94,7 +94,7 @@ def frames(spec: dict, data: Dict[str, pd.DataFrame], path=None) -> Dict[str, pd
                 recs = []
                 for ver, op, at, row, last in q:
                     d = json.loads(row)
-                    for phys, logical in renames.get(t, {}).items():   # kolom di-rename di DB
+                    for phys, logical in renames.get(t, {}).items():   # column renamed in the DB
                         if phys in d and logical not in d:
                             d[logical] = d.pop(phys)
                     recs.append({"_ver": ver, "_op": op, "_pulled_at": at, "_last": last, **d})

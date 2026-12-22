@@ -1,4 +1,4 @@
-"""Rakit objek pm4py OCEL dari frame engine + export SQLite/JSON."""
+"""Builds a pm4py OCEL object from the engine frames + SQLite/JSON export."""
 from __future__ import annotations
 
 from typing import Dict
@@ -19,8 +19,8 @@ def _counts(o: OCEL) -> dict:
 
 
 def export(ocel: OCEL, sqlite_path: str, json_path: str | None = None) -> None:
-    """Tulis lalu baca ulang; gagal keras bila file tidak sama dengan frame.
-    Writer pm4py membuang objek tanpa E2O tanpa peringatan."""
+    """Write, then read back; fail hard when the file does not match the frames.
+    pm4py writers silently drop objects without E2O."""
     import pm4py
     want = _counts(ocel)
     pm4py.write_ocel2_sqlite(ocel, sqlite_path)
@@ -30,4 +30,4 @@ def export(ocel: OCEL, sqlite_path: str, json_path: str | None = None) -> None:
         got["json"] = _counts(pm4py.read_ocel2_json(json_path))
     bad = {k: v for k, v in got.items() if v != want}
     if bad:
-        raise ValueError(f"export tidak sama dengan frame {want}: {bad}")
+        raise ValueError(f"export does not match the frames {want}: {bad}")

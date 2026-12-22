@@ -1,4 +1,4 @@
-"""Data contoh: 2 tenant, 3 order, 2 pembayaran. Kode order sama antar-tenant dengan sengaja."""
+"""Sample data: 2 tenants, 3 orders, 2 payments. Order codes repeat across tenants on purpose."""
 import pandas as pd
 
 
@@ -11,7 +11,7 @@ def build():
         "customers": pd.DataFrame([
             {"id": 1, "tenant_id": 1, "name": "Ani"},
             {"id": 2, "tenant_id": 2, "name": "Budi"},
-            {"id": 3, "tenant_id": 1, "name": "Belum pernah order"},
+            {"id": 3, "tenant_id": 1, "name": "Never ordered"},
         ]),
         "orders": pd.DataFrame([
             {"id": 1, "tenant_id": 1, "customer_id": 1, "code": "SO-001", "status": "Paid",

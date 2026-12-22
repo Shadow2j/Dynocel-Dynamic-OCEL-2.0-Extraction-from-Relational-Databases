@@ -1,14 +1,14 @@
-# Contoh spec: order dan pembayaran, satu database, dua tenant.
+# Sample spec: orders and payments, one database, two tenants.
 spec_format: 1
 mapping: orders
 version: 1.0.0
 
 source:
-  database: APP_DB_URL       # nama env var berisi URL PostgreSQL
+  database: APP_DB_URL       # name of the env var holding the PostgreSQL URL
   schema: public
-  demo: demo.py:build        # opsional: <file relatif terhadap spec>:<fungsi>
+  demo: demo.py:build        # optional: <file relative to the spec>:<function>
 
-history:                     # tabel -> primary key; versi barisnya disimpan oleh `run --pull`
+history:                     # table -> primary key; `run --pull` stores its row versions
   orders: id
 
 tenant:
@@ -20,11 +20,11 @@ tenant:
     payments: tenant_id = :tenant
 
 ignore:
-  - {table: migrations, reason: "riwayat migrasi, bukan proses bisnis"}
+  - {table: migrations, reason: "migration log, not a business process"}
 
 objects:
   Customer:
-    reference: true          # master data: dibuang bila tidak dipakai event mana pun
+    reference: true          # master data: dropped when no event uses it
     sql: SELECT oid('cus', id) AS oid, name FROM customers
   Order:
     sql: SELECT oid('so', id) AS oid, code FROM orders__hist WHERE _last
@@ -42,7 +42,7 @@ events:
       - {column: cus, type: Customer, qualifier: ordered by}
 
   Receive Payment:
-    # kode order hanya unik per tenant, jadi JOIN ikut mencocokkan tenant_id
+    # order codes are only unique per tenant, so the JOIN matches tenant_id too
     sql: |
       SELECT oid('e_pay', p.id) AS eid, p.paid_at AS time, p.amount,
              oid('pay', p.id) AS pay, oid('so', o.id) AS so
@@ -61,7 +61,7 @@ events:
       - {column: so, type: Order, qualifier: subject}
 
   Delete Order:
-    # hard delete hanya terlihat lewat --pull; waktu = pull pertama tanpa baris itu
+    # hard deletes are only visible with --pull; time = first pull without the row
     sql: |
       SELECT oid('e_delete', id) AS eid, _pulled_at AS time, oid('so', id) AS so
       FROM orders__hist WHERE _op = 'D' AND _last

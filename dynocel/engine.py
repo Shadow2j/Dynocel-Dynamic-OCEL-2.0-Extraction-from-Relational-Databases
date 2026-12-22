@@ -1,16 +1,16 @@
-"""Engine mapping deklaratif -> frame OCEL 2.0.
+"""Declarative mapping engine -> OCEL 2.0 frames.
 
-Langkah:
-  1. Muat spec YAML (`load_spec`).
-  2. Muat tabel sumber ke SQLite in-memory (`Workspace`): normalisasi tipe
-     (timestamp -> teks ISO UTC, JSON -> teks, Decimal -> float), tambahkan
-     struktur opsional yang absen, terapkan filter tenant.
-  3. Jalankan setiap aturan SQL; catat lineage (tabel, kolom) yang dibaca
-     lewat SQLite authorizer.
-  4. Rakit frame dengan nama kolom kanonis PM4Py dan urutan deterministik,
-     siap untuk validate_ocel lalu build_ocel.
+Steps:
+  1. Load the YAML spec (`load_spec`).
+  2. Load source tables into in-memory SQLite (`Workspace`): normalize types
+     (timestamp -> ISO UTC text, JSON -> text, Decimal -> float), add missing
+     optional structures, apply tenant filters.
+  3. Run every SQL rule and record its lineage (tables, columns read) through
+     the SQLite authorizer.
+  4. Assemble frames with PM4Py column names in deterministic order, ready for
+     validate_ocel and then build_ocel.
 
-Tanpa dependency di luar pandas + PyYAML (sqlite3 bawaan Python).
+No dependencies beyond pandas and PyYAML (sqlite3 ships with Python).
 """
 from __future__ import annotations
 
@@ -31,12 +31,12 @@ EID, ACT, TIME = "ocel:eid", "ocel:activity", "ocel:timestamp"
 OID, OTYPE, QUAL = "ocel:oid", "ocel:type", "ocel:qualifier"
 FIELD, VALUE = "ocel:field", "ocel:value"
 
-TS_FMT = "%Y-%m-%d %H:%M:%S.%f+00:00"   # lebar tetap -> urutan teks = urutan waktu
+TS_FMT = "%Y-%m-%d %H:%M:%S.%f+00:00"   # fixed width -> text order = time order
 SPEC_FORMAT = 1
 
 
 class SpecError(ValueError):
-    """Spec tidak valid atau tidak bisa dijalankan pada skema sumber."""
+    """The spec is invalid or cannot run on the source schema."""
 
 
 # --------------------------------------------------------------------------
@@ -46,77 +46,77 @@ def load_spec(path) -> dict:
     try:
         import yaml
     except ImportError as e:  # pragma: no cover
-        raise SystemExit("PyYAML belum terpasang: pip install pyyaml") from e
+        raise SystemExit("PyYAML is not installed: pip install pyyaml") from e
     spec = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     errors = check_spec(spec)
     if errors:
-        raise SpecError("Spec tidak valid:\n- " + "\n- ".join(errors))
+        raise SpecError("Invalid spec:\n- " + "\n- ".join(errors))
     spec["_path"] = str(Path(path).resolve())
     return spec
 
 
 def check_spec(spec: dict) -> List[str]:
-    """Validasi struktural spec (tanpa menyentuh database)."""
+    """Structural validation of the spec (does not touch the database)."""
     err: List[str] = []
     for key in ("mapping", "version", "objects", "events"):
         if key not in spec:
-            err.append(f"kunci wajib hilang: {key}")
+            err.append(f"missing required key: {key}")
     if spec.get("spec_format", SPEC_FORMAT) != SPEC_FORMAT:
-        err.append(f"spec_format {spec['spec_format']!r} tidak didukung versi dynocel ini (didukung: {SPEC_FORMAT})")
+        err.append(f"spec_format {spec['spec_format']!r} is not supported by this dynocel version (supported: {SPEC_FORMAT})")
     src = spec.get("source") or {}
     if src.get("database") and src.get("databases"):
-        err.append("source: pilih salah satu, `database` (satu DB) atau `databases` (banyak DB)")
+        err.append("source: use either `database` (one DB) or `databases` (several DBs), not both")
     if err:
         return err
     otypes = set(spec["objects"])
     for name, o in spec["objects"].items():
         if "sql" not in o:
-            err.append(f"objects.{name}: tidak ada sql")
+            err.append(f"objects.{name}: missing sql")
         if not isinstance(o.get("reference", False), bool):
-            err.append(f"objects.{name}: 'reference' harus true/false")
+            err.append(f"objects.{name}: 'reference' must be true/false")
     for name, e in spec["events"].items():
         if "sql" not in e:
-            err.append(f"events.{name}: tidak ada sql")
+            err.append(f"events.{name}: missing sql")
         if not e.get("e2o"):
-            err.append(f"events.{name}: tidak ada e2o (OCEL 2.0: tiap event >= 1 objek)")
+            err.append(f"events.{name}: missing e2o (OCEL 2.0: every event needs >= 1 object)")
         for r in e.get("e2o", []):
             if r.get("type") not in otypes:
-                err.append(f"events.{name}.e2o: tipe objek '{r.get('type')}' tidak didefinisikan")
+                err.append(f"events.{name}.e2o: object type '{r.get('type')}' is not defined")
             for k in ("column", "qualifier"):
                 if k not in r:
-                    err.append(f"events.{name}.e2o: '{k}' hilang")
+                    err.append(f"events.{name}.e2o: '{k}' is missing")
     for i, r in enumerate(spec.get("o2o", [])):
         for k in ("source", "target", "qualifier", "sql"):
             if k not in r:
-                err.append(f"o2o[{i}]: '{k}' hilang")
+                err.append(f"o2o[{i}]: '{k}' is missing")
         for k in ("source", "target"):
             if k in r and r[k] not in otypes:
-                err.append(f"o2o[{i}]: tipe objek '{r[k]}' tidak didefinisikan")
+                err.append(f"o2o[{i}]: object type '{r[k]}' is not defined")
     for i, c in enumerate(spec.get("object_changes", [])):
         if c.get("object_type") not in otypes:
-            err.append(f"object_changes[{i}]: tipe objek '{c.get('object_type')}' tidak didefinisikan")
+            err.append(f"object_changes[{i}]: object type '{c.get('object_type')}' is not defined")
         if "from_event" in c:
             ev = spec["events"].get(c["from_event"])
             if ev is None:
-                err.append(f"object_changes[{i}]: event '{c['from_event']}' tidak ada")
+                err.append(f"object_changes[{i}]: event '{c['from_event']}' does not exist")
             elif c.get("object_column") not in {r.get("column") for r in ev.get("e2o", [])}:
                 err.append(f"object_changes[{i}]: object_column '{c.get('object_column')}' "
-                           f"bukan kolom e2o event '{c['from_event']}'")
+                           f"is not an e2o column of event '{c['from_event']}'")
             if "value" not in c:
-                err.append(f"object_changes[{i}]: 'value' wajib untuk from_event")
+                err.append(f"object_changes[{i}]: 'value' is required with from_event")
         elif "sql" not in c:
-            err.append(f"object_changes[{i}]: butuh 'sql' atau 'from_event'")
+            err.append(f"object_changes[{i}]: needs 'sql' or 'from_event'")
     if not err:
-        err += [f"{rid}: tulis kolom eksplisit, bukan '*' (lineage ikut mencatat kolom yang tidak dipakai)"
+        err += [f"{rid}: list columns explicitly instead of '*' (lineage would record columns the rule does not use)"
                 for rid, sql in iter_rules(spec) if _STAR_RE.search(sql)]
     return err
 
 
-_STAR_RE = re.compile(r"(?:\bSELECT\s+(?:DISTINCT\s+)?|,\s*)(?:\w+\.)?\*", re.I)   # bukan COUNT(*) / a * b
+_STAR_RE = re.compile(r"(?:\bSELECT\s+(?:DISTINCT\s+)?|,\s*)(?:\w+\.)?\*", re.I)   # not COUNT(*) / a * b
 
 
 def iter_rules(spec: dict):
-    """(id_aturan, sql) untuk semua aturan SQL di spec — dipakai lineage."""
+    """(rule_id, sql) for every SQL rule in the spec; used for lineage."""
     for name, o in spec["objects"].items():
         yield f"objects.{name}", o["sql"]
     for name, e in spec["events"].items():
@@ -129,7 +129,7 @@ def iter_rules(spec: dict):
 
 
 # --------------------------------------------------------------------------
-# normalisasi nilai sumber
+# source value normalization
 # --------------------------------------------------------------------------
 def _fmt_ts(v) -> Optional[str]:
     if v is None or (isinstance(v, float) and math.isnan(v)):
@@ -178,7 +178,7 @@ def normalize_frame(df: pd.DataFrame) -> List[tuple]:
 
 
 # --------------------------------------------------------------------------
-# fungsi SQL tambahan
+# extra SQL functions
 # --------------------------------------------------------------------------
 def _sql_oid(prefix, x):
     if x is None:
@@ -205,13 +205,13 @@ def _q(name: str) -> str:
 
 
 # --------------------------------------------------------------------------
-# workspace sumber
+# source workspace
 # --------------------------------------------------------------------------
 @dataclass
 class Workspace:
-    """Tabel sumber di SQLite in-memory, siap dijalankan aturan spec."""
+    """Source tables in in-memory SQLite, ready for the spec rules."""
     con: sqlite3.Connection
-    tables: Dict[str, List[str]]                       # tabel -> kolom (sesudah opsional)
+    tables: Dict[str, List[str]]                       # table -> columns (after optional ones)
     added_optional: List[str] = field(default_factory=list)
     row_counts: Dict[str, int] = field(default_factory=dict)
 
@@ -242,8 +242,8 @@ class Workspace:
         return ws
 
     def _apply_renames(self, renames: Dict[str, Dict[str, str]]) -> None:
-        """source.renames {tabel: {kolom_fisik: nama_di_spec}}: kolom yang di-rename di DB
-        dipetakan balik ke nama yang dibaca aturan. Dilewati bila kolom fisik tidak ada."""
+        """source.renames {table: {physical_column: name_in_spec}}: maps a column renamed in the DB
+        back to the name the rules read. Skipped when the physical column does not exist."""
         for t, m in (renames or {}).items():
             for phys, logical in m.items():
                 cols = self.tables.get(t, [])
@@ -256,7 +256,7 @@ class Workspace:
             if t not in self.tables:
                 self.con.execute(f"CREATE TABLE {_q(t)} ({', '.join(_q(c) for c in cols)})")
                 self.tables[t] = list(cols)
-                self.added_optional.append(f"{t} (tabel)")
+                self.added_optional.append(f"{t} (table)")
                 continue
             for c in cols:
                 if c not in self.tables[t]:
@@ -267,26 +267,26 @@ class Workspace:
     def _apply_tenant(self, spec: dict, tenant) -> None:
         conf = spec.get("tenant")
         if not conf:
-            raise SpecError("spec tidak mendefinisikan 'tenant', tapi --tenant diberikan")
+            raise SpecError("--tenant was given but the spec does not define 'tenant'")
         for t, expr in conf["filters"].items():
             if t in self.tables:
-                # NULL dianggap tidak cocok (setara pandas df[df.col == x])
+                # NULL counts as no match (same as pandas df[df.col == x])
                 self.con.execute(f"DELETE FROM {_q(t)} WHERE NOT COALESCE(({expr}), 0)",
                                  {"tenant": tenant})
 
-    # ---- eksekusi + lineage ----------------------------------------------
+    # ---- execution + lineage ----------------------------------------------
     def query(self, sql: str) -> pd.DataFrame:
         cur = self.con.execute(sql)
         cols = [d[0] for d in cur.description]
         return pd.DataFrame(cur.fetchall(), columns=cols)
 
     def lineage(self, sql: str) -> Dict[str, List[str]]:
-        """Kolom sumber yang dibaca sebuah query, dari SQLite authorizer."""
+        """Source columns read by a query, taken from the SQLite authorizer."""
         reads: Dict[str, set] = {}
 
         def auth(action, arg1, arg2, dbname, source):
             if action == sqlite3.SQLITE_READ and arg1 in self.tables and arg2:
-                if arg1.endswith(HIST):   # histori pull -> kolom tabel asalnya (analisis dampak)
+                if arg1.endswith(HIST):   # pull history -> columns of its base table (impact analysis)
                     if arg2.startswith("_"):
                         return sqlite3.SQLITE_OK
                     arg1 = arg1[:-len(HIST)]
@@ -297,20 +297,20 @@ class Workspace:
         try:
             self.con.execute("EXPLAIN " + sql).fetchall()
         finally:
-            # set_authorizer(None) baru didukung Python 3.11; pakai authorizer permisif
+            # set_authorizer(None) needs Python 3.11; use a permissive authorizer
             self.con.set_authorizer(_allow_all)
         return {t: sorted(c) for t, c in sorted(reads.items())}
 
 
 # --------------------------------------------------------------------------
-# sumber data
+# data sources
 # --------------------------------------------------------------------------
 def load_demo(spec: dict) -> Dict[str, pd.DataFrame]:
     ref = spec.get("source", {}).get("demo")
     if not ref:
-        raise SpecError("spec tidak punya source.demo")
+        raise SpecError("the spec has no source.demo")
     path, func = ref.rsplit(":", 1)
-    p = (Path(spec["_path"]).parent / path).resolve()    # relatif terhadap file spec
+    p = (Path(spec["_path"]).parent / path).resolve()    # relative to the spec file
     mod_spec = importlib.util.spec_from_file_location(f"_demo_{spec['mapping']}", p)
     mod = importlib.util.module_from_spec(mod_spec)
     mod_spec.loader.exec_module(mod)
@@ -318,7 +318,7 @@ def load_demo(spec: dict) -> Dict[str, pd.DataFrame]:
 
 
 def connect(database_url: str):
-    """Koneksi ke DB sumber. Dipaksa read-only; semua query melihat satu potret DB yang sama."""
+    """Connect to a source DB. Forced read-only; all queries see the same snapshot of the DB."""
     import psycopg2
     con = psycopg2.connect(database_url)
     con.set_session(readonly=True, isolation_level="REPEATABLE READ")
@@ -331,7 +331,7 @@ def source_schema(spec: dict) -> str:
 
 def load_postgres(database_url: str, schema: str = "public",
                   only: Optional[set] = None) -> Dict[str, pd.DataFrame]:
-    """Semua tabel di skema (atau `only`), tanpa daftar tabel hardcode."""
+    """Every table in the schema (or only those in `only`)."""
     con = connect(database_url)
     try:
         cur = con.cursor()
@@ -344,25 +344,26 @@ def load_postgres(database_url: str, schema: str = "public",
                 continue
             cur.execute(f'SELECT * FROM "{schema}"."{t}" ORDER BY 1')
             cols = [d[0] for d in cur.description]
-            # object: tanpa ini kolom integer berisi NULL menjadi float (1 -> 1.0)
+            # object: otherwise integer columns containing NULL become float (1 -> 1.0)
             data[t] = pd.DataFrame(cur.fetchall(), columns=cols, dtype=object)
         return data
     finally:
         con.close()
 
 
-NS = "__"   # pemisah namespace sumber multi-database
-HIST = "__hist"   # akhiran tabel histori pull (history.py): <tabel>__hist
+NS = "__"   # namespace separator for multi-database sources
+HIST = "__hist"   # suffix of pull history tables (history.py): <table>__hist
 
 
 def prefix(alias: str) -> str:
-    """Awalan tabel: `<alias>__` untuk source.databases, kosong untuk source.database."""
+    """Table prefix: `<alias>__` for source.databases, empty for source.database."""
     return alias + NS if alias else ""
 
 
 def database_urls(spec: dict, dotenv=None) -> Dict[str, str]:
-    """source.databases {alias: NAMA_ENV} -> {alias: url}; source.database NAMA_ENV -> {"": url}.
-    Nilai dari os.environ, ditimpa file .env (baris KEY=VALUE). Env yang hilang -> SpecError (tanpa log setengah)."""
+    """source.databases {alias: ENV_NAME} -> {alias: url}; source.database ENV_NAME -> {"": url}.
+    Values come from os.environ, overridden by the .env file (KEY=VALUE lines). A missing variable
+    raises SpecError, so no partial log is produced."""
     import os
     env = dict(os.environ)
     if dotenv:
@@ -374,33 +375,33 @@ def database_urls(spec: dict, dotenv=None) -> Dict[str, str]:
     src = spec.get("source", {})
     dbs = {"": src["database"]} if src.get("database") else src.get("databases") or {}
     if not dbs:
-        raise SpecError("spec tidak punya source.database atau source.databases (tanpa DB: pakai --demo)")
+        raise SpecError("the spec has no source.database or source.databases (to run without a DB, use --demo)")
     missing = [f"{a} ({k})" if a else k for a, k in dbs.items() if not env.get(k)]
     if missing:
-        raise SpecError("URL database belum di-set: " + ", ".join(missing))
+        raise SpecError("database URL is not set: " + ", ".join(missing))
     return {a: env[k] for a, k in dbs.items()}
 
 
 def namespaced(per_alias: Dict[str, Dict[str, pd.DataFrame]]) -> Dict[str, pd.DataFrame]:
-    """{alias: {tabel: df}} -> {alias__tabel: df}; tabel dari DB berbeda tidak bentrok."""
+    """{alias: {table: df}} -> {alias__table: df}, so tables from different DBs do not clash."""
     return {prefix(a) + t: df for a, data in per_alias.items() for t, df in data.items()}
 
 
 def load_postgres_multi(spec: dict, dotenv=None) -> Dict[str, pd.DataFrame]:
-    """Semua tabel dari source.database(s)."""
+    """All tables from source.database(s)."""
     schema = source_schema(spec)
     return namespaced({a: load_postgres(u, schema) for a, u in database_urls(spec, dotenv).items()})
 
 
 # --------------------------------------------------------------------------
-# eksekusi spec
+# spec execution
 # --------------------------------------------------------------------------
 @dataclass
 class Result:
     frames: Dict[str, pd.DataFrame]
     lineage: Dict[str, Dict[str, List[str]]]
     workspace: Workspace
-    pruned: Dict[str, int] = field(default_factory=dict)   # objek referensi tanpa event, per tipe
+    pruned: Dict[str, int] = field(default_factory=dict)   # reference objects without events, per type
 
 
 def _times(s: pd.Series) -> pd.Series:
@@ -416,14 +417,14 @@ def run_spec(spec: dict, ws: Workspace) -> Result:
         except sqlite3.Error as e:
             broken.append(f"{rid}: {e}")
     if broken:
-        raise SpecError("Aturan tidak bisa dijalankan pada skema sumber "
-                        "(kandidat perubahan BREAKING):\n- " + "\n- ".join(broken))
+        raise SpecError("Rules cannot run on the source schema "
+                        "(likely a BREAKING change):\n- " + "\n- ".join(broken))
 
     objects, events, e2o, o2o, changes = [], [], [], [], []
     for otype, o in spec["objects"].items():
         df = ws.query(o["sql"])
         if "oid" not in df.columns:
-            raise SpecError(f"objects.{otype}: query tidak mengembalikan kolom 'oid'")
+            raise SpecError(f"objects.{otype}: the query does not return an 'oid' column")
         df = df.rename(columns={"oid": OID})
         df.insert(1, OTYPE, otype)
         objects.append(df)
@@ -435,15 +436,15 @@ def run_spec(spec: dict, ws: Workspace) -> Result:
         missing |= {r["column"] for r in e["e2o"]} - set(df.columns)
         missing |= set(e.get("attributes", [])) - set(df.columns)
         if missing:
-            raise SpecError(f"events.{act}: kolom hilang di hasil query: {sorted(missing)}")
+            raise SpecError(f"events.{act}: columns missing from the query result: {sorted(missing)}")
         df["time"] = _times(df["time"])
         ev_frames[act] = df
-        # satu event boleh beberapa baris (mis. satu per line order); time/atribut wajib sama
+        # one event may span several rows (e.g. one per order line); time/attributes must agree
         cols = ["eid", "time"] + list(e.get("attributes", []))
         ev = df[cols].drop_duplicates()
         clash = ev.loc[ev["eid"].duplicated(), "eid"]
         if len(clash):
-            raise SpecError(f"events.{act}: time/atribut berbeda antar baris eid yang sama: "
+            raise SpecError(f"events.{act}: time/attributes differ between rows with the same eid: "
                             f"{sorted(set(clash))[:5]}")
         ev = ev.rename(columns={"eid": EID, "time": TIME})
         ev.insert(1, ACT, act)
@@ -481,20 +482,20 @@ def run_spec(spec: dict, ws: Workspace) -> Result:
 
     ch = cat(changes, [OID, OTYPE, TIME, FIELD, VALUE]).drop_duplicates().sort_values(
         [TIME, OID, FIELD]).reset_index(drop=True)
-    # format pm4py/OCEL 2.0: nilai di kolom bernama atribut; writer JSON & SQLite membaca kolom itu
+    # pm4py/OCEL 2.0 format: the value sits in a column named after the attribute, which both writers read
     for fld in sorted(ch[FIELD].unique()):
         ch[fld] = ch[VALUE].where(ch[FIELD] == fld)
     ch = ch.drop(columns=VALUE)
 
-    # pm4py (tulis & baca) membuang objek tanpa E2O: buang eksplisit yang boleh,
-    # gagal untuk yang tidak boleh, supaya tidak ada objek hilang diam-diam
+    # pm4py drops objects without E2O on write and read: drop the allowed ones explicitly
+    # and fail on the rest, so no object disappears silently
     obj = cat(objects, [OID, OTYPE])
     used = set(pd.concat([e[OID] for e in e2o])) if e2o else set()
     idle = obj[~obj[OID].isin(used)]
     ref = {t for t, o in spec["objects"].items() if o.get("reference")}
     bad = idle[~idle[OTYPE].isin(ref)]
     if len(bad):
-        raise SpecError("objek transaksi tanpa event (tambah E2O atau batasi aturan objek): " +
+        raise SpecError("non-reference objects without events (add an E2O or narrow the object rule): " +
                         ", ".join(f"{t}: {sorted(g[OID])[:5]}" for t, g in bad.groupby(OTYPE)))
     pruned = idle[OTYPE].value_counts().sort_index().to_dict()
     gone = set(idle[OID])
@@ -502,7 +503,7 @@ def run_spec(spec: dict, ws: Workspace) -> Result:
     o2o = [x[~x[OID].isin(gone) & ~x[OID + "_2"].isin(gone)] for x in o2o]
     ch = ch[~ch[OID].isin(gone)].reset_index(drop=True)
 
-    # urutan deterministik -> idempotent
+    # deterministic order -> idempotent
     frames = {
         "events": cat(events, [EID, ACT, TIME]).sort_values([TIME, EID]).reset_index(drop=True),
         "objects": cat(objects, [OID, OTYPE]).sort_values([OTYPE, OID]).reset_index(drop=True),
@@ -516,8 +517,8 @@ def run_spec(spec: dict, ws: Workspace) -> Result:
 
 
 def spec_lineage(spec: dict, columns: Dict[str, List[str]]) -> tuple:
-    """(lineage, {aturan: error}) dari nama kolom saja, tanpa data. Aturan yang tidak bisa
-    dijalankan pada kolom itu dilaporkan, bukan dilempar, supaya cek skema tetap memberi laporan."""
+    """(lineage, {rule: error}) from column names alone, without data. Rules that cannot run
+    on those columns are reported, not raised, so a schema check still produces a report."""
     data = {t: pd.DataFrame(columns=list(c)) for t, c in columns.items()}
     if spec.get("history"):
         from . import history as hist
@@ -533,9 +534,9 @@ def spec_lineage(spec: dict, columns: Dict[str, List[str]]) -> tuple:
 
 
 def extract(spec: dict, data: Dict[str, pd.DataFrame], tenant=None, history=None) -> Result:
-    """Satu langkah: frame sumber + spec -> frame OCEL.
-    `history` = path hub pull inkremental; spec dengan `history` tanpa hub memakai
-    keadaan sekarang sebagai satu-satunya versi."""
+    """One step: source frames + spec -> OCEL frames.
+    `history` = path of the incremental pull hub; a spec with `history` but no hub uses the
+    current state as the only version."""
     if spec.get("history"):
         from . import history as hist
         data = {**data, **hist.frames(spec, data, history)}

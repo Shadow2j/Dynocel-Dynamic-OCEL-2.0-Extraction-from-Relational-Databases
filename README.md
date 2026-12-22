@@ -1,21 +1,21 @@
 # Dynocel: Dynamic OCEL 2.0 Extraction from Relational Databases
 
-Mengekstrak log **OCEL 2.0** dari PostgreSQL dengan mapping deklaratif: satu query SQL per elemen, ditulis di YAML.
-Bila skema database berubah, Dynocel menunjukkan aturan mana yang terdampak dan mengusulkan perbaikan mapping
-untuk disetujui manusia.
+Dynocel extracts **OCEL 2.0** event logs from PostgreSQL using a declarative mapping: one SQL query per element,
+written in YAML. When the database schema changes, it shows which mapping rules are affected and proposes fixes for a
+person to approve.
 
-Status: 0.1.0, belum stabil. Diuji pada dua sistem yang berbeda bentuk: aplikasi kasir dengan satu database, dan ERP
-microservices dengan 8 database (3 alur proses).
+Status: 0.1.0, not stable yet. Tested on two systems with different shapes: a point-of-sale application with one
+database, and a microservice ERP with 8 databases (3 process flows).
 
-## Pasang
+## Install
 
 ```bash
-pip install -e ".[export]"     # pm4py dipakai untuk menulis file log
+pip install -e ".[export]"     # pm4py is used to write the log files
 ```
 
-Butuh Python 3.10 atau lebih baru.
+Requires Python 3.10 or newer.
 
-## Coba tanpa database
+## Try it without a database
 
 ```bash
 cd examples/orders
@@ -23,67 +23,76 @@ dynocel run   --spec orders.yaml --demo
 dynocel trace --db output/demo/orders.sqlite --oid so_1
 ```
 
-## Pakai dengan PostgreSQL
+## Use it with PostgreSQL
 
-Isi `.env` dengan variabel yang disebut di spec, misalnya `APP_DB_URL=postgresql://user:pass@host:5432/db`.
-User dengan hak `SELECT` cukup; koneksi selalu dibuka read-only.
+Put the variables named in the spec in a `.env` file, for example `APP_DB_URL=postgresql://user:pass@host:5432/db`.
+A user with `SELECT` rights is enough; connections are always opened read-only.
 
-| Perintah | Fungsi |
+| Command | Purpose |
 |---|---|
-| `dynocel run --spec app.yaml --dotenv .env [--tenant 1]` | ekstrak, validasi, dan tulis log SQLite (`--json` untuk JSON) |
-| `dynocel run ... --pull` | simpan versi baris ke histori, lalu ekstrak; jalankan berkala |
-| `dynocel check --spec app.yaml --dotenv .env --save` | simpan skema sekarang sebagai baseline |
-| `dynocel check ...` | bandingkan skema dengan baseline; exit code 1 bila ada yang BREAKING |
-| `dynocel review propose --spec app.yaml --dotenv .env` | usulkan perbaikan mapping dan uji pada data |
-| `dynocel review approve <id> ... --reviewer nama` | terapkan usulan ke `app.approved.yaml` |
-| `dynocel review reject <id> ... --reason "..."` | tolak usulan |
-| `dynocel trace --db log.sqlite [--oid so_1]` | jejak satu objek |
+| `dynocel run --spec app.yaml --dotenv .env [--tenant 1]` | extract, validate and write a SQLite log (`--json` for JSON) |
+| `dynocel run ... --pull` | store row versions in the history, then extract; run it regularly |
+| `dynocel check --spec app.yaml --dotenv .env --save` | save the current schema as the baseline |
+| `dynocel check ...` | compare the schema with the baseline; exit code 1 when something is BREAKING |
+| `dynocel review propose --spec app.yaml --dotenv .env` | propose mapping fixes and test them on the data |
+| `dynocel review approve <id> ... --reviewer name` | write the patch to `app.approved.yaml` |
+| `dynocel review reject <id> ... --reason "..."` | reject a proposal |
+| `dynocel trace --db log.sqlite [--oid so_1]` | trace of one object |
 
-`--state DIR` menentukan folder baseline, usulan, histori, dan log (default `./output`). Dengan `--demo`, semuanya
-disimpan terpisah di `<state>/demo/`.
+`--state DIR` sets the folder for the baseline, proposals, history and logs (default `./output`). With `--demo`,
+everything is kept apart in `<state>/demo/`.
 
-**Jangan hapus `history.sqlite`.** Baris yang sudah dihapus atau ditimpa di database sumber hanya tersimpan di sana.
+**Do not delete `history.sqlite`.** Rows that were deleted or overwritten in the source database survive only there.
 
-## Menulis spec
+### Schema change classes
 
-Contoh lengkap: [`examples/orders/orders.yaml`](examples/orders/orders.yaml).
-
-| Kunci | Isi |
+| Class | Meaning |
 |---|---|
-| `spec_format` | versi format spec, sekarang `1` |
-| `mapping`, `version` | nama dan versi mapping |
-| `source.database` | aplikasi dengan satu database: nama env var berisi URL. Nama tabel dipakai apa adanya |
-| `source.databases` | aplikasi dengan banyak database: alias → nama env var. Tabel dibaca sebagai `<alias>__<tabel>` |
-| `source.schema` | skema PostgreSQL, default `public` |
-| `source.demo` | opsional, `<file>:<fungsi>` yang mengembalikan `{tabel: DataFrame}`; path relatif terhadap spec |
-| `source.optional` | tabel/kolom yang boleh tidak ada; diisi kosong/NULL |
-| `objects` | query menghasilkan `oid` + atribut. `reference: true` untuk master data yang boleh tanpa event |
-| `events` | query menghasilkan `eid`, `time`, atribut, dan satu kolom per objek di `e2o` |
-| `o2o` | query menghasilkan `src` dan `tgt` |
-| `object_changes` | perubahan atribut objek, dari event atau query |
-| `tenant` | nama parameter dan filter per tabel, dipakai `--tenant` |
-| `history` | tabel → primary key; versinya dibaca sebagai `<tabel>__hist` (`_ver`, `_op`, `_pulled_at`, `_last`) |
-| `ignore` | tabel yang sengaja tidak dipakai beserta alasannya |
+| `BREAKING` | a rule reads a table or column that was dropped, renamed or changed type |
+| `OPPORTUNITY` | new structure that could be mapped: a table with a time column, a foreign key, a new time column |
+| `DRIFT` | a new value in a column that rules filter on |
+| `NEUTRAL` | no effect on the mapping |
 
-- Query memakai dialek SQLite, bukan PostgreSQL, karena tabel sumber dimuat dulu ke SQLite di memori.
-- Fungsi tambahan: `oid('so', id)` membentuk ID objek, `ts_add(waktu, detik)` menggeser waktu.
-- `SELECT *` ditolak, supaya lineage hanya mencatat kolom yang benar-benar dipakai.
+## Writing a spec
 
-## Batasan
+Full example: [`examples/orders/orders.yaml`](examples/orders/orders.yaml).
 
-- Hanya PostgreSQL. Semua tabel di skema dimuat ke memori.
-- Perubahan di antara dua `--pull` tidak terlihat. Waktu hard delete adalah waktu pull pertama tanpa baris itu.
-- Usulan otomatis mengenal rename kolom dan tabel baru, bukan perubahan logika proses.
+| Key | Content |
+|---|---|
+| `spec_format` | version of the spec format, currently `1` |
+| `mapping`, `version` | name and version of the mapping |
+| `source.database` | application with one database: name of the env var holding its URL. Table names are used as they are |
+| `source.databases` | application with several databases: alias → env var name. Tables are read as `<alias>__<table>` |
+| `source.schema` | PostgreSQL schema, default `public` |
+| `source.demo` | optional, `<file>:<function>` returning `{table: DataFrame}`; the path is relative to the spec |
+| `source.optional` | tables/columns that may be missing; filled with empty tables/NULL |
+| `objects` | the query returns `oid` + attributes. `reference: true` marks master data that may have no events |
+| `events` | the query returns `eid`, `time`, attributes, and one column per object listed in `e2o` |
+| `o2o` | the query returns `src` and `tgt` |
+| `object_changes` | object attribute changes, from an event or a query |
+| `tenant` | parameter name and per-table filters, used by `--tenant` |
+| `history` | table → primary key; versions are read as `<table>__hist` (`_ver`, `_op`, `_pulled_at`, `_last`) |
+| `ignore` | tables left out on purpose, with the reason |
 
-## Uji
+- Queries use the SQLite dialect, not PostgreSQL, because source tables are first loaded into in-memory SQLite.
+- Extra functions: `oid('so', id)` builds an object ID, `ts_add(time, seconds)` shifts a timestamp.
+- `SELECT *` is rejected, so lineage only records columns that are really used.
+
+## Limitations
+
+- PostgreSQL only. Every table in the schema is loaded into memory.
+- Changes between two `--pull` runs are not visible. A hard delete gets the time of the first pull without the row.
+- Automatic proposals cover renamed columns and new tables, not changes in process logic.
+
+## Tests
 
 ```bash
 pip install -e ".[test]"
-pytest                              # uji PostgreSQL dilewati bila DYNOCEL_TEST_PG_URL tidak diisi
+pytest                              # PostgreSQL tests are skipped unless DYNOCEL_TEST_PG_URL is set
 ```
 
-`DYNOCEL_TEST_PG_URL` harus menunjuk server localhost; uji membuat lalu menghapus database sementara.
+`DYNOCEL_TEST_PG_URL` must point to a localhost server; the tests create and then drop a temporary database.
 
-## Lisensi
+## License
 
-Belum ditentukan. pm4py, dependency opsional untuk export, berlisensi AGPL-3.0.
+Not decided yet. pm4py, the optional export dependency, is licensed under AGPL-3.0.

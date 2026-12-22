@@ -1,8 +1,8 @@
-"""Detektor perubahan: dua snapshot -> daftar perubahan bertipe.
+"""Change detector: two snapshots -> a list of typed changes.
 
-Setiap perubahan adalah dict JSON-serializable:
-  {"kind": ..., "table": ..., "column": ... atau None, "detail": {...}}
-Urutan keluaran deterministik (tabel, jenis, kolom).
+Every change is a JSON-serializable dict:
+  {"kind": ..., "table": ..., "column": ... or None, "detail": {...}}
+Output order is deterministic (table, kind, column).
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def _diff_table(t: str, old: dict, new: dict) -> List[dict]:
         out.append(_chg("COLUMN_DROPPED", t, c, type=oc[c]["type"]))
     for c in added:
         out.append(_chg("COLUMN_ADDED", t, c, type=nc[c]["type"], nullable=nc[c]["nullable"]))
-    for c in dropped:       # tidak terlihat di katalog: drop + add bertipe sama = kandidat rename
+    for c in dropped:       # not visible in the catalog: drop + add of the same type = rename candidate
         cand = [a for a in added if nc[a]["type"] == oc[c]["type"]]
         if cand:
             out.append(_chg("POSSIBLE_RENAME", t, c, candidates=cand, type=oc[c]["type"]))
@@ -83,7 +83,7 @@ def diff(old: dict, new: dict) -> List[dict]:
     for t in ot.keys() & nt.keys():
         out.extend(_diff_table(t, ot[t], nt[t]))
 
-    # drift nilai: hanya kolom yang diprofil di kedua snapshot dan tabelnya sudah ada
+    # value drift: only columns profiled in both snapshots, in tables that already existed
     ov, nv = old["profile"].get("values", {}), new["profile"].get("values", {})
     for key in ov.keys() & nv.keys():
         fresh = sorted(set(nv[key]) - set(ov[key]))

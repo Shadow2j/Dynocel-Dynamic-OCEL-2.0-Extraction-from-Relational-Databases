@@ -1,6 +1,7 @@
-"""Uji terhadap server PostgreSQL nyata, di database sementara yang dibuat lalu dihapus.
+"""Tests against a real PostgreSQL server, in a temporary database that is created and dropped.
 
-Server: env DYNOCEL_TEST_PG_URL (hanya localhost, user boleh CREATE DATABASE). Tidak diisi -> skip.
+Server: env DYNOCEL_TEST_PG_URL (localhost only, the user must be allowed to CREATE DATABASE).
+Skipped when it is not set.
 """
 from __future__ import annotations
 
@@ -38,13 +39,13 @@ events:
 def db(tmp_path, request):
     base = os.environ.get("DYNOCEL_TEST_PG_URL")
     if not base or urlparse(base).hostname not in ("localhost", "127.0.0.1"):
-        pytest.skip("butuh PostgreSQL lokal")
+        pytest.skip("needs a local PostgreSQL")
     try:
         admin = psycopg2.connect(base, connect_timeout=3)
     except psycopg2.OperationalError:
-        pytest.skip("PostgreSQL tidak terjangkau")
+        pytest.skip("PostgreSQL is unreachable")
     admin.autocommit = True
-    name = f"dynocel_uji_{uuid.uuid4().hex[:8]}"
+    name = f"dynocel_test_{uuid.uuid4().hex[:8]}"
     admin.cursor().execute(f"CREATE DATABASE {name}")
     con = None
     try:
@@ -60,7 +61,7 @@ def db(tmp_path, request):
             FROM generate_series(1, 20) i""")
         spec = tmp_path / "mini.yaml"
         text = SPEC
-        if request.param == "database":       # satu DB: nama tabel tanpa awalan
+        if request.param == "database":       # one DB: table names without a prefix
             text = text.replace("databases: {app: MINI_DB_URL}", "database: MINI_DB_URL").replace("app__", "")
         spec.write_text(text, encoding="utf-8")
         env = tmp_path / "mini.env"
@@ -90,11 +91,11 @@ def test_connection_is_read_only(db):
 
 
 def test_schema_check_without_demo_in_other_schema(db, capsys):
-    """spec tanpa source.demo, skema `retail`, drift nilai lewat CLI."""
+    """A spec without source.demo, schema `retail`, value drift through the CLI."""
     cur, _, spec, env = db
     assert _check(capsys, spec, env, "--save")["status"] == "baseline_saved"
     assert _check(capsys, spec, env)["changes"] == []
-    cur.execute("INSERT INTO retail.orders VALUES (21, 'O-BARU', 'Refunded', 1, now(), now())")
+    cur.execute("INSERT INTO retail.orders VALUES (21, 'O-NEW', 'Refunded', 1, now(), now())")
     r = _check(capsys, spec, env)
     assert [(c["class"], c["kind"], c["target"]) for c in r["changes"]] == \
         [("DRIFT", "VALUE_DRIFT", r["changes"][0]["target"])], r

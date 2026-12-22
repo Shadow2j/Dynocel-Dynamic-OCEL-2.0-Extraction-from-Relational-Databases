@@ -5,8 +5,8 @@ build/
 dist/
 .venv/
 
-# state dan log hasil ekstraksi: berisi data sumber
+# extraction state and logs: contain source data
 output/
 
-# kredensial DB
+# DB credentials
 *.env

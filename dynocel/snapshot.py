@@ -1,20 +1,20 @@
-"""Snapshot skema sumber: potret deterministik (JSON + hash) untuk deteksi perubahan.
+"""Source schema snapshot: a deterministic picture (JSON + hash) for change detection.
 
-Tiga sumber, satu bentuk keluaran:
-  * `from_ddl(sql)`        -- terapkan file DDL/migrasi (dialek PostgreSQL) ke skema
-                              simulasi; dipakai replay migrasi tanpa PostgreSQL.
-  * `from_frames(data)`    -- DataFrame demo; tipe disimpulkan, constraint hanya dari
-                              `df.attrs` (primary_key, foreign_keys).
-  * `from_postgres(url)`   -- katalog `information_schema` + `pg_catalog` (live).
+Three sources, one output shape:
+  * `from_ddl(sql)`        -- apply DDL/migration files (PostgreSQL dialect) to a
+                              simulated schema; replays migrations without PostgreSQL.
+  * `from_frames(data)`    -- demo DataFrames; types are inferred, constraints come only
+                              from `df.attrs` (primary_key, foreign_keys).
+  * `from_postgres(url)`   -- `information_schema` + `pg_catalog` (live).
 
-Bentuk snapshot:
+Snapshot shape:
   {"version", "source", "hash",
    "tables":  {t: {"columns": {c: {type, type_full, nullable, default}},
                    "primary_key", "foreign_keys", "unique", "checks"}},
    "profile": {"rows": {t: n}, "values": {"t.c": [...]}, "ts_variation": {"t.c": r}}}
 
-`hash` hanya mencakup `tables` (struktur): jumlah baris dan isi data tidak
-mengubahnya. `profile` kosong untuk sumber DDL (tidak ada data).
+`hash` covers `tables` (structure) only: row counts and data do not change it.
+`profile` is empty for DDL sources (no data).
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ import pandas as pd
 from .engine import connect, prefix
 
 VERSION = 1
-MAX_CATEGORICAL = 20          # nilai unik maksimum agar kolom dianggap kategorikal
+MAX_CATEGORICAL = 20          # max distinct values for a column to count as categorical
 TIME_TYPES = {"timestamp", "timestamptz", "date"}
 
 _FAMILY = {
@@ -47,17 +47,17 @@ _FAMILY_OF = {name: fam for fam, names in _FAMILY.items() for name in names}
 
 
 def norm_type(raw: str) -> str:
-    """Keluarga tipe: varchar(255) == text, serial == integer, jsonb == json."""
+    """Type family: varchar(255) == text, serial == integer, jsonb == json."""
     base = re.sub(r"\(.*?\)", "", str(raw).lower()).strip()
     base = re.sub(r"\s+", " ", base)
     return _FAMILY_OF.get(base, base)
 
 
 # --------------------------------------------------------------------------
-# parser DDL (subset PostgreSQL)
+# DDL parser (PostgreSQL subset)
 # --------------------------------------------------------------------------
 def _mask(s: str) -> str:
-    """Ganti isi tanda kurung dan string kutip dengan '_' (panjang tetap)."""
+    """Replace the contents of parentheses and quoted strings with '_' (same length)."""
     out, depth, quote = [], 0, False
     for ch in s:
         if quote:
@@ -90,8 +90,8 @@ def _split_top(s: str, sep: str = ",") -> List[str]:
 
 def _statements(sql: str) -> List[str]:
     sql = re.sub(r"--[^\n]*", "", sql)
-    sql = re.sub(r"\$\$.*?\$\$", " ", sql, flags=re.S)   # badan fungsi plpgsql
-    # shortcut: ';' atau '--' di dalam string kutip tidak ditangani, perlu tokenizer bila migrasi memuatnya
+    sql = re.sub(r"\$\$.*?\$\$", " ", sql, flags=re.S)   # plpgsql function bodies
+    # shortcut: ';' or '--' inside quoted strings is not handled, use a tokenizer when a migration has them
     return [s.strip() for s in sql.split(";") if s.strip()]
 
 
@@ -134,10 +134,10 @@ def _add_unique(tbl: dict, cols: List[str], where: Optional[str] = None) -> None
 
 
 def _parse_column(tbl: dict, item: str) -> str:
-    """Tambahkan satu definisi kolom ke `tbl`; kembalikan namanya."""
+    """Add one column definition to `tbl`; returns its name."""
     m = re.match(r'\s*("?\w+"?)\s+(.*)$', item, re.S)
     if not m:
-        raise ValueError(f"definisi kolom tidak dikenali: {item!r}")
+        raise ValueError(f"unrecognized column definition: {item!r}")
     name, rest = _ident(m.group(1)), m.group(2)
     masked = _mask(rest)
     hits = list(_KW.finditer(masked))
@@ -170,7 +170,7 @@ def _parse_column(tbl: dict, item: str) -> str:
 
 
 def _apply_constraint(tbl: dict, text: str) -> bool:
-    """Constraint tingkat tabel (juga dipakai teks `pg_get_constraintdef`)."""
+    """Table-level constraint (also used for `pg_get_constraintdef` text)."""
     text = re.sub(r"^\s*CONSTRAINT\s+\S+\s+", "", text, flags=re.I)
     if (m := re.match(r"PRIMARY\s+KEY\s*\(([^)]*)\)", text, re.I)):
         tbl["primary_key"] = _idents(m.group(1))
@@ -196,7 +196,7 @@ def _create_table(tables: dict, body: str, name: str) -> None:
             _parse_column(tbl, item)
     for c in cons:
         if not _apply_constraint(tbl, c):
-            raise ValueError(f"constraint tidak didukung: {c!r}")
+            raise ValueError(f"unsupported constraint: {c!r}")
     tables[name] = tbl
 
 
@@ -218,14 +218,14 @@ def _rename_column(tbl: dict, old: str, new: str) -> None:
 
 def _alter_table(tables: dict, name: str, actions: str) -> None:
     if name not in tables:
-        raise ValueError(f"ALTER TABLE pada tabel tak dikenal: {name}")
+        raise ValueError(f"ALTER TABLE on unknown table: {name}")
     tbl = tables[name]
     for act in _split_top(actions):
         if (m := re.match(r"ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(.*)$", act, re.I | re.S)):
             rest = m.group(1)
             if re.match(r"(CONSTRAINT|PRIMARY\s+KEY|UNIQUE|FOREIGN\s+KEY|CHECK)\b", rest, re.I):
                 if not _apply_constraint(tbl, rest):
-                    raise ValueError(f"constraint tidak didukung: {rest!r}")
+                    raise ValueError(f"unsupported constraint: {rest!r}")
             elif _ident(rest.split()[0]) not in tbl["columns"]:      # IF NOT EXISTS
                 _parse_column(tbl, rest)
         elif (m := re.match(r'DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?("?\w+"?)', act, re.I)):
@@ -241,7 +241,7 @@ def _alter_table(tables: dict, name: str, actions: str) -> None:
         elif (m := re.match(r'ALTER\s+(?:COLUMN\s+)?("?\w+"?)\s+(SET|DROP)\s+NOT\s+NULL', act, re.I)):
             tbl["columns"][_ident(m.group(1))]["nullable"] = m.group(2).upper() == "DROP"
         else:
-            raise ValueError(f"ALTER TABLE tidak didukung: {act!r}")
+            raise ValueError(f"unsupported ALTER TABLE: {act!r}")
 
 
 _IGNORED = re.compile(r"(CREATE\s+EXTENSION|CREATE\s+(OR\s+REPLACE\s+)?(FUNCTION|TRIGGER)|"
@@ -253,14 +253,14 @@ _INDEX = re.compile(r'CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?\S+\
 def _create_index(tables: dict, stmt: str) -> None:
     m = _INDEX.match(stmt)
     if not m:
-        raise ValueError(f"CREATE INDEX tidak dikenali: {stmt!r}")
+        raise ValueError(f"unrecognized CREATE INDEX: {stmt!r}")
     if m.group(1) and _ident(m.group(2)) in tables:
         where = re.sub(r"\s+", " ", m.group(4).strip()) if m.group(4) else None
         _add_unique(tables[_ident(m.group(2))], _idents(m.group(3)), where)
 
 
 def apply_ddl(tables: dict, sql: str) -> None:
-    """Terapkan DDL ke `tables` (berubah di tempat). Statement skema yang tak dikenal -> ValueError."""
+    """Apply DDL to `tables` in place. Unknown schema statements raise ValueError."""
     for stmt in _statements(sql):
         if (m := re.match(r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:\w+\.)?("?\w+"?)\s*\((.*)\)\s*$',
                           stmt, re.I | re.S)):
@@ -274,11 +274,11 @@ def apply_ddl(tables: dict, sql: str) -> None:
         elif re.match(r"CREATE\s+(UNIQUE\s+)?INDEX\b", stmt, re.I):
             _create_index(tables, stmt)
         elif not _IGNORED.match(stmt):
-            raise ValueError(f"statement DDL tidak dikenali: {stmt[:80]!r}")
+            raise ValueError(f"unrecognized DDL statement: {stmt[:80]!r}")
 
 
 # --------------------------------------------------------------------------
-# perakitan snapshot
+# snapshot assembly
 # --------------------------------------------------------------------------
 def _finish(tables: dict, profile: dict, source: str) -> dict:
     for tbl in tables.values():
@@ -292,12 +292,12 @@ def _finish(tables: dict, profile: dict, source: str) -> dict:
 
 
 def dumps(snap: dict) -> str:
-    """JSON deterministik: kunci terurut, input sama -> byte sama."""
+    """Deterministic JSON: sorted keys, same input -> same bytes."""
     return json.dumps(snap, sort_keys=True, indent=2, ensure_ascii=False)
 
 
 def watched_columns(lineage: dict) -> Dict[str, set]:
-    """{tabel: {kolom}} dari `Result.lineage` -- kolom yang dibaca spec."""
+    """{table: {columns}} from `Result.lineage`: the columns the spec reads."""
     out: Dict[str, set] = {}
     for per_rule in lineage.values():
         for t, cols in per_rule.items():
@@ -306,8 +306,8 @@ def watched_columns(lineage: dict) -> Dict[str, set]:
 
 
 def _categorical(values: list, n_distinct: int, n_rows: int) -> Optional[list]:
-    # shortcut: kategorikal = <= 20 nilai unik DAN tiap nilai muncul >= 2x rata-rata;
-    # tabel sangat kecil (< 2x nilai unik) tidak diprofil -- upgrade bila perlu ambang per kolom
+    # shortcut: categorical = <= 20 distinct values that appear >= 2x on average;
+    # very small tables (< 2x distinct values) are not profiled, upgrade when a per-column threshold is needed
     if 0 < n_distinct <= MAX_CATEGORICAL and 2 * n_distinct <= n_rows:
         return sorted(str(v) for v in values)
     return None
@@ -350,7 +350,7 @@ def _infer_type(s: pd.Series) -> str:
 
 
 def from_frames(data: Dict[str, pd.DataFrame], watch: Optional[Dict[str, set]] = None) -> dict:
-    """Snapshot dari DataFrame. `watch` (lihat `watched_columns`) memilih kolom teks yang diprofil."""
+    """Snapshot from DataFrames. `watch` (see `watched_columns`) selects the text columns to profile."""
     watch = watch or {}
     tables, rows, values, ts_var = {}, {}, {}, {}
     for t, df in data.items():
@@ -379,7 +379,7 @@ def from_frames(data: Dict[str, pd.DataFrame], watch: Optional[Dict[str, set]] =
 # ---- PostgreSQL (live) -----------------------------------------------------
 def from_postgres(database_url: str, schema: str = "public",
                   watch: Optional[Dict[str, set]] = None) -> dict:
-    """Snapshot dari katalog PostgreSQL. `watch` memilih kolom teks yang nilainya diprofil (VALUE_DRIFT)."""
+    """Snapshot from the PostgreSQL catalog. `watch` selects the text columns whose values are profiled (VALUE_DRIFT)."""
     watch = watch or {}
     con = connect(database_url)
     try:
@@ -409,7 +409,7 @@ def from_postgres(database_url: str, schema: str = "public",
             cols = _idents(m.group(3)) if m else []
             if t in tables and cols != tables[t]["primary_key"] \
                     and not any(u["columns"] == cols and u["where"] is None for u in tables[t]["unique"]):
-                _create_index(tables, idx)           # indeks parsial / non-constraint
+                _create_index(tables, idx)           # partial / non-constraint indexes
 
         rows, values, ts_var = {}, {}, {}
         for t, tbl in tables.items():
@@ -432,7 +432,7 @@ def from_postgres(database_url: str, schema: str = "public",
 
 
 def columns_postgres(database_url: str, schema: str = "public") -> Dict[str, List[str]]:
-    """{tabel: [kolom]} saja: dipakai menghitung lineage sebelum memilih kolom yang diprofil."""
+    """Just {table: [columns]}: used to compute lineage before choosing the columns to profile."""
     con = connect(database_url)
     try:
         cur = con.cursor()
@@ -452,7 +452,7 @@ def columns_postgres(database_url: str, schema: str = "public") -> Dict[str, Lis
 
 
 def namespaced(snaps: Dict[str, dict]) -> dict:
-    """{alias: snapshot} -> satu snapshot dengan tabel, FK, dan profil ber-namespace."""
+    """{alias: snapshot} -> one snapshot with namespaced tables, FKs and profile."""
     import copy
     tables: dict = {}
     profile: dict = {"rows": {}, "values": {}, "ts_variation": {}}
@@ -461,7 +461,7 @@ def namespaced(snaps: Dict[str, dict]) -> dict:
         for t, tbl in s["tables"].items():
             tbl = copy.deepcopy(tbl)
             for fk in tbl["foreign_keys"]:
-                fk["ref_table"] = p + fk["ref_table"]    # FK fisik selalu di DB yang sama
+                fk["ref_table"] = p + fk["ref_table"]    # physical FKs always stay within one DB
             tables[p + t] = tbl
         for kind, m in (s.get("profile") or {}).items():
             profile.setdefault(kind, {}).update({p + k: v for k, v in m.items()})
@@ -470,7 +470,7 @@ def namespaced(snaps: Dict[str, dict]) -> dict:
 
 def from_postgres_multi(urls: Dict[str, str], watch: Optional[Dict[str, set]] = None,
                         schema: str = "public") -> dict:
-    """Snapshot tiap DB (`urls` dari engine.database_urls), digabung ber-namespace."""
+    """Snapshot of each DB (`urls` from engine.database_urls), merged with namespaces."""
     watch = watch or {}
     return namespaced({
         a: from_postgres(u, schema, {t[len(prefix(a)):]: c for t, c in watch.items()

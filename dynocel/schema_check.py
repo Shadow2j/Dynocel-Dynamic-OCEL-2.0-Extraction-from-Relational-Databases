@@ -1,7 +1,7 @@
-"""Potret skema sumber, bandingkan dengan baseline, laporkan dampak ke aturan spec.
+"""Snapshot the source schema, compare it with the baseline, report the impact on spec rules.
 
-    dynocel check --spec app.yaml --dotenv .env --save    # simpan baseline
-    dynocel check --spec app.yaml --dotenv .env           # cek perubahan
+    dynocel check --spec app.yaml --dotenv .env --save    # save a baseline
+    dynocel check --spec app.yaml --dotenv .env           # check for changes
 """
 from __future__ import annotations
 
@@ -12,10 +12,10 @@ from . import impact, review
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="dynocel check", description="Deteksi perubahan skema + dampak ke spec OCEL")
+    ap = argparse.ArgumentParser(prog="dynocel check", description="Detect schema changes + their impact on the OCEL spec")
     review.add_source_args(ap)
-    ap.add_argument("--save", action="store_true", help="simpan snapshot sekarang sebagai baseline")
-    ap.add_argument("--json", action="store_true", help="keluaran JSON (untuk web), exit 0 walau BREAKING")
+    ap.add_argument("--save", action="store_true", help="save the current snapshot as the baseline")
+    ap.add_argument("--json", action="store_true", help="JSON output (for web use), exits 0 even when BREAKING")
     a = ap.parse_args(argv)
 
     st = review.State(a.spec, a.state, a.demo)
@@ -27,11 +27,11 @@ def main(argv=None) -> int:
     if a.save or not base.exists():
         base.parent.mkdir(parents=True, exist_ok=True)
         base.write_text(json.dumps(now, indent=1, default=str), encoding="utf-8")
-        review.save_active_frames(st, spec, load_data())   # pembanding regresi untuk usulan nanti
+        review.save_active_frames(st, spec, load_data())   # regression reference for later proposals
         if a.json:
             print(json.dumps({"status": "baseline_saved", "hash": now["hash"], "changes": []}))
         else:
-            print(f"[dynocel] baseline disimpan -> {base} (hash {now['hash'][:12]})")
+            print(f"[dynocel] baseline saved -> {base} (hash {now['hash'][:12]})")
         return 0
 
     old = json.loads(base.read_text(encoding="utf-8"))
@@ -47,11 +47,11 @@ def main(argv=None) -> int:
         }, default=str))
         return 0
     if not report:
-        print(f"[dynocel] tidak ada perubahan (hash {now['hash'][:12]})")
+        print(f"[dynocel] no changes (hash {now['hash'][:12]})")
         return 0
     print(impact.format_report(report))
     if any(r["class"] == impact.BREAKING for r in report):
-        print(f"[dynocel] jalankan: dynocel review propose --spec {a.spec}")
+        print(f"[dynocel] run: dynocel review propose --spec {a.spec}")
         return 1
     return 0
 

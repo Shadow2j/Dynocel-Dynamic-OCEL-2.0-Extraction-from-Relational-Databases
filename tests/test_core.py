@@ -1,4 +1,4 @@
-"""Uji kontrak inti dengan spec contoh `examples/orders`, tanpa PostgreSQL."""
+"""Contract tests of the core with the `examples/orders` spec, without PostgreSQL."""
 from __future__ import annotations
 
 import copy
@@ -18,7 +18,7 @@ EXAMPLE = ROOT / "examples" / "orders"
 
 @pytest.fixture()
 def app(tmp_path):
-    """Salinan contoh yang boleh diubah: (spec, folder state, fungsi pengubah skema demo)."""
+    """An editable copy of the example: (spec, state folder, function that changes the demo schema)."""
     d = tmp_path / "app"
     shutil.copytree(EXAMPLE, d, ignore=shutil.ignore_patterns("__pycache__", "output"))
 
@@ -42,11 +42,11 @@ def _json(capsys, *args):
 
 # ---- spec --------------------------------------------------------------------
 @pytest.mark.parametrize("change,message", [
-    (lambda s: s.pop("events"), "kunci wajib hilang: events"),
-    (lambda s: s.update(spec_format=2), "spec_format 2 tidak didukung"),
-    (lambda s: s["source"].update(databases={"a": "A_URL"}), "source: pilih salah satu"),
-    (lambda s: s["events"]["Cancel Order"].update(e2o=[]), "events.Cancel Order: tidak ada e2o"),
-    (lambda s: s["o2o"][0].update(target="Orderr"), "tipe objek 'Orderr' tidak didefinisikan"),
+    (lambda s: s.pop("events"), "missing required key: events"),
+    (lambda s: s.update(spec_format=2), "spec_format 2 is not supported"),
+    (lambda s: s["source"].update(databases={"a": "A_URL"}), "source: use either"),
+    (lambda s: s["events"]["Cancel Order"].update(e2o=[]), "events.Cancel Order: missing e2o"),
+    (lambda s: s["o2o"][0].update(target="Orderr"), "object type 'Orderr' is not defined"),
 ])
 def test_invalid_spec_names_the_problem(spec, change, message):
     change(spec)
@@ -68,11 +68,11 @@ def test_single_and_multi_database_names(monkeypatch):
     assert engine.database_urls({"source": {"databases": {"a": "X_URL", "b": "Y_URL"}}}) == {"a": "x", "b": "y"}
     assert set(engine.namespaced({"": {"t": 1}})) == {"t"}
     assert set(engine.namespaced({"a": {"t": 1}, "b": {"t": 2}})) == {"a__t", "b__t"}
-    with pytest.raises(engine.SpecError, match="tidak punya source.database"):
+    with pytest.raises(engine.SpecError, match="has no source.database"):
         engine.database_urls({"source": {}})
 
 
-# ---- ekstraksi ---------------------------------------------------------------
+# ---- extraction ---------------------------------------------------------------
 def test_extract_content_and_determinism(spec):
     data = engine.load_demo(spec)
     r = engine.extract(spec, data)
@@ -108,11 +108,11 @@ def test_broken_rule_is_reported_not_raised(spec):
 def test_log_without_relations_is_invalid(spec):
     f = dict(engine.extract(spec, engine.load_demo(spec)).frames)
     f["relations"] = f["relations"].iloc[0:0]
-    with pytest.raises(ValueError, match="event tanpa relasi E2O"):
+    with pytest.raises(ValueError, match="events without an E2O relation"):
         validate_ocel.validate_or_raise(f)
 
 
-# ---- histori -----------------------------------------------------------------
+# ---- history -----------------------------------------------------------------
 def test_history_keeps_deleted_rows(spec, tmp_path):
     data, hub = engine.load_demo(spec), tmp_path / "hub.sqlite"
     history.record(spec, data, hub, "2026-02-01")
@@ -129,7 +129,7 @@ def test_null_in_other_row_is_not_a_change(tmp_path):
     assert r == {"t": {"I": 1, "U": 1, "D": 0}}
 
 
-# ---- perubahan skema dan review ------------------------------------------------
+# ---- schema changes and review ------------------------------------------------
 def test_only_filter_columns_are_watched(spec):
     cols = {t: list(df.columns) for t, df in engine.load_demo(spec).items()}
     watch = {t: c for t, c in review.filter_watch(spec, cols).items() if c}
@@ -148,15 +148,15 @@ def test_review_rename_cycle(app, capsys):
     props = {p["ops"][0]["to"]: p for p in _json(capsys, "review", "propose", *args)["proposals"]}
     assert {k: p["verification"]["ok"] for k, p in props.items()} == {"order_ref": True, "memo": False}
     assert "error" in _json(capsys, "review", "approve", props["memo"]["id"], *args)
-    assert "error" in _json(capsys, "review", "reject", props["memo"]["id"], *args)      # tanpa alasan
-    done = _json(capsys, "review", "approve", props["order_ref"]["id"], *args, "--reviewer", "uji")
+    assert "error" in _json(capsys, "review", "reject", props["memo"]["id"], *args)      # no reason
+    done = _json(capsys, "review", "approve", props["order_ref"]["id"], *args, "--reviewer", "tester")
     assert done["version"] == "1.0.1" and done["baseline_updated"]
 
     st = review.State(path, state, demo=True)
     active = review.load_active_spec(st)
     after = engine.extract(active, engine.load_demo(active)).frames
     assert all(before[k].equals(after[k]) for k in before)
-    # keputusan demo tidak menyentuh spec live
+    # demo decisions do not touch the live spec
     live = review.State(path, state)
     assert not live.overlay.exists() and review.load_active_spec(live)["version"] == "1.0.0"
     st.overlay.unlink()          # rollback
@@ -206,7 +206,7 @@ def test_cli_errors_are_short(app, capsys, monkeypatch):
     monkeypatch.delenv("APP_DB_URL", raising=False)
     assert cli.main(["check", "--spec", str(path), "--state", str(state)]) == 2
     assert "APP_DB_URL" in capsys.readouterr().err
-    assert cli.main(["tidak-ada"]) == 2
+    assert cli.main(["no-such-command"]) == 2
 
 
 def test_core_has_no_application_names():

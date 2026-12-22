@@ -1,6 +1,6 @@
-"""Tampilkan jejak satu objek dari log OCEL 2.0 SQLite.
+"""Show the trace of one object from an OCEL 2.0 SQLite log.
 
-    dynocel trace --db log.sqlite                       # ringkasan + jejak objek pertama
+    dynocel trace --db log.sqlite                       # summary + trace of the first object
     dynocel trace --db log.sqlite --oid so_1 [--json]
 """
 from __future__ import annotations
@@ -12,10 +12,10 @@ from pathlib import Path
 
 
 def trace_object(db_path: str | Path, oid: str | None = None, prefer: tuple = ()) -> dict:
-    """`prefer`: tipe objek yang didahulukan di contoh dan sebagai objek default."""
+    """`prefer`: object types listed first in the samples and used as the default object."""
     path = Path(db_path)
     if not path.exists():
-        return {"error": f"File log tidak ditemukan: {path}"}
+        return {"error": f"Log file not found: {path}"}
     c = sqlite3.connect(str(path))
     try:
         events_per_type = {
@@ -32,7 +32,7 @@ def trace_object(db_path: str | Path, oid: str | None = None, prefer: tuple = ()
         if not oid:
             if not sample_oids:
                 return {
-                    "error": "Log belum memiliki objek.",
+                    "error": "The log has no objects.",
                     "events_per_type": events_per_type,
                     "objects_per_type": objects_per_type,
                     "sample_oids": [],
@@ -42,7 +42,7 @@ def trace_object(db_path: str | Path, oid: str | None = None, prefer: tuple = ()
         obj_row = c.execute("SELECT ocel_type FROM object WHERE ocel_id = ?", (oid,)).fetchone()
         if obj_row is None:
             return {
-                "error": f"Objek '{oid}' tidak ditemukan di log.",
+                "error": f"Object '{oid}' was not found in the log.",
                 "oid": oid,
                 "events_per_type": events_per_type,
                 "objects_per_type": objects_per_type,
@@ -82,11 +82,11 @@ def trace_object(db_path: str | Path, oid: str | None = None, prefer: tuple = ()
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="dynocel trace", description="Jejak satu objek dari log OCEL 2.0")
-    ap.add_argument("--db", required=True, help="log OCEL 2.0 SQLite")
-    ap.add_argument("--oid", help="ocel_id objek (default: objek pertama)")
-    ap.add_argument("--prefer", default="", help="tipe objek yang didahulukan, dipisah koma")
-    ap.add_argument("--json", action="store_true", help="keluaran JSON terstruktur")
+    ap = argparse.ArgumentParser(prog="dynocel trace", description="Trace of one object from an OCEL 2.0 log")
+    ap.add_argument("--db", required=True, help="OCEL 2.0 SQLite log")
+    ap.add_argument("--oid", help="object ocel_id (default: the first object)")
+    ap.add_argument("--prefer", default="", help="object types to list first, comma separated")
+    ap.add_argument("--json", action="store_true", help="structured JSON output")
     a = ap.parse_args(argv)
 
     res = trace_object(a.db, a.oid, tuple(t for t in a.prefer.split(",") if t))
@@ -97,14 +97,14 @@ def main(argv=None) -> int:
         print(f"ERROR: {res['error']}")
         return 1
 
-    print("== event per tipe")
+    print("== events per type")
     for t, n in res["events_per_type"].items():
         print(f"  {n:>3}  {t}")
-    print("== objek per tipe")
+    print("== objects per type")
     for t, n in res["objects_per_type"].items():
         print(f"  {n:>3}  {t}")
 
-    print(f"\n== jejak {res['oid']} ({res['object_type']})")
+    print(f"\n== trace of {res['oid']} ({res['object_type']})")
     for row in res["timeline"]:
         others = [f"{r['oid']}({r['qualifier']})" for r in row["related"]]
         print(f"  {row['timestamp']}  {row['activity']:<26} -> {', '.join(others)}")
