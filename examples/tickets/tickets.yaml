@@ -1,0 +1,62 @@
+# Sample spec without a database: a help desk application sends its activities to the REST API.
+# See docs/rest-api.md.
+spec_format: 1
+mapping: tickets
+version: 1.0.0
+
+source:
+  activities:                  # accepted activity types -> fields each one must have
+    ticket.created: [ticket_id, customer_id, subject]
+    ticket.assigned: [ticket_id, agent_id]
+    ticket.closed: [ticket_id, resolution]
+
+# Each type is a table: ticket.created -> ticket_created, with the fields above plus
+# activity_id, occurred_at (when) and actor (who).
+objects:
+  Ticket:
+    # all three tables: a ticket created before the application started sending still gets an object
+    sql: |
+      SELECT oid('ticket', ticket_id) AS oid, MAX(subject) AS subject
+      FROM (SELECT ticket_id, subject FROM ticket_created
+            UNION ALL SELECT ticket_id, NULL FROM ticket_assigned
+            UNION ALL SELECT ticket_id, NULL FROM ticket_closed)
+      GROUP BY ticket_id
+  Customer:
+    sql: SELECT DISTINCT oid('cus', customer_id) AS oid FROM ticket_created
+  Agent:
+    sql: |
+      SELECT oid('agent', agent_id) AS oid FROM ticket_assigned
+      UNION SELECT oid('agent', actor) FROM ticket_closed WHERE actor IS NOT NULL
+
+events:
+  Create Ticket:
+    sql: |
+      SELECT activity_id AS eid, occurred_at AS time,
+             oid('ticket', ticket_id) AS ticket, oid('cus', customer_id) AS cus
+      FROM ticket_created
+    e2o:
+      - {column: ticket, type: Ticket, qualifier: subject}
+      - {column: cus, type: Customer, qualifier: reported by}
+
+  Assign Ticket:
+    sql: |
+      SELECT activity_id AS eid, occurred_at AS time,
+             oid('ticket', ticket_id) AS ticket, oid('agent', agent_id) AS agent
+      FROM ticket_assigned
+    e2o:
+      - {column: ticket, type: Ticket, qualifier: subject}
+      - {column: agent, type: Agent, qualifier: assigned to}
+
+  Close Ticket:
+    sql: |
+      SELECT activity_id AS eid, occurred_at AS time, resolution,
+             oid('ticket', ticket_id) AS ticket, oid('agent', actor) AS agent
+      FROM ticket_closed
+    attributes: [resolution]
+    e2o:
+      - {column: ticket, type: Ticket, qualifier: subject}
+      - {column: agent, type: Agent, qualifier: closed by}
+
+object_changes:
+  - {object_type: Ticket, field: status, from_event: Create Ticket, object_column: ticket, value: Open}
+  - {object_type: Ticket, field: status, from_event: Close Ticket, object_column: ticket, value: Closed}

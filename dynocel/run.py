@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 from . import engine, history, validate_ocel
-from .review import State, add_source_args, load_active_spec
+from .review import State, add_source_args, load_active_spec, open_source
 
 
 def main(argv=None) -> int:
@@ -41,8 +41,8 @@ def main(argv=None) -> int:
             return 2
     st = State(a.spec, a.state, a.demo)
     spec = load_active_spec(st)   # base spec + reviewer-approved patches
-    mode = "demo" if a.demo else "db"
-    data = engine.load_demo(spec) if a.demo else engine.load_postgres_multi(spec, a.dotenv)
+    mode = "demo" if a.demo else "activities" if spec.get("source", {}).get("activities") else "db"
+    data = open_source(spec, st, a.dotenv)[0]()
     tenant = None
     if a.tenant is not None:
         tenant = int(a.tenant) if a.tenant.lstrip("-").isdigit() else a.tenant
@@ -91,7 +91,14 @@ def main(argv=None) -> int:
             print(txt)
             return 0
 
-    stats = validate_ocel.validate_or_raise(res.frames)
+    try:
+        stats = validate_ocel.validate_or_raise(res.frames)
+    except ValueError as e:
+        print(f"[dynocel] {e}", file=sys.stderr)
+        return 3
+    if not stats["n_events"]:
+        print("[dynocel] the source has no events to export", file=sys.stderr)
+        return 3
     print(f"[dynocel] validation OK: {stats}")
     if res.pruned:
         print(f"[dynocel] reference objects without events dropped: {res.pruned}")

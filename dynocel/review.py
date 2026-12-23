@@ -31,7 +31,7 @@ from typing import Dict, List, Optional
 import pandas as pd
 import yaml
 
-from . import engine, impact, snapshot, validate_ocel
+from . import activities, engine, impact, snapshot, validate_ocel
 from .diff import diff
 
 
@@ -48,6 +48,7 @@ class State:
         self.proposals = self.dir / "proposals.json"
         self.frames = self.dir / "last_active_frames.pkl"
         self.hub = self.dir / "history.sqlite"
+        self.activities = self.dir / "activities.sqlite"
         name = self.spec.stem + ".approved.yaml"
         self.overlay = self.dir / name if demo else self.spec.with_name(name)
 
@@ -375,15 +376,19 @@ def save_active_frames(st: State, spec: dict, data) -> None:
 # --------------------------------------------------------------------------
 # commands
 # --------------------------------------------------------------------------
-def open_source(spec: dict, dotenv=None, demo: bool = False):
-    """(load_data, take_snapshot) for a live DB or --demo."""
-    if demo:
+def open_source(spec: dict, st: State, dotenv=None):
+    """(load_data, take_snapshot) for a live DB, received activities or --demo."""
+    types = spec.get("source", {}).get("activities")
+    if st.demo or types:
+        def _load():
+            return engine.load_demo(spec) if st.demo else activities.load(types, st.activities)
+
         def _snap():
-            data = engine.load_demo(spec)
+            data = _load()
             watch = filter_watch(spec, {t: list(df.columns) for t, df in data.items() if df is not None})
             return snapshot.from_frames(data, watch)
 
-        return (lambda: engine.load_demo(spec), _snap)
+        return (_load, _snap)
     urls = engine.database_urls(spec, dotenv)
     schema = engine.source_schema(spec)
 
@@ -410,7 +415,7 @@ def cmd_list(st: State) -> dict:
 
 def cmd_propose(st: State, dotenv=None) -> dict:
     spec = load_active_spec(st)
-    load_data, take_snapshot = open_source(spec, dotenv, st.demo)
+    load_data, take_snapshot = open_source(spec, st, dotenv)
     now = take_snapshot()
     if not st.baseline.exists():
         return {"error": "No schema baseline yet. Save a baseline first."}
@@ -457,7 +462,7 @@ def cmd_approve(st: State, pid: str, reviewer: str, dotenv=None) -> dict:
     if p is None or p["status"] != "pending":
         return {"error": "Proposal not found or already decided"}
     spec = load_active_spec(st)
-    load_data, take_snapshot = open_source(spec, dotenv, st.demo)
+    load_data, take_snapshot = open_source(spec, st, dotenv)
     data = load_data()
     new_spec = apply_ops(spec, p["ops"])
     v = verify(spec, new_spec, data, last_active_frames(st))   # verify again on the latest data
@@ -494,7 +499,7 @@ def cmd_reject(st: State, pid: str, reviewer: str, reason: str, dotenv=None) -> 
     st.save_proposals(items)
     rebased = False
     if not any(x["status"] == "pending" for x in items):
-        rebased = _maybe_rebaseline(st, items, open_source(load_active_spec(st), dotenv, st.demo)[1])
+        rebased = _maybe_rebaseline(st, items, open_source(load_active_spec(st), st, dotenv)[1])
     return {"ok": True, "proposal": p, "baseline_updated": rebased}
 
 

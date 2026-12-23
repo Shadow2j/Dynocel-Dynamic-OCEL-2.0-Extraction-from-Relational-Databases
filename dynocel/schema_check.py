@@ -20,7 +20,7 @@ def main(argv=None) -> int:
 
     st = review.State(a.spec, a.state, a.demo)
     spec = review.load_active_spec(st)
-    load_data, take_snapshot = review.open_source(spec, a.dotenv, a.demo)
+    load_data, take_snapshot = review.open_source(spec, st, a.dotenv)
     now = take_snapshot()
     base = st.baseline
 

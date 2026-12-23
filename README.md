@@ -1,7 +1,7 @@
 # Dynocel: Dynamic OCEL 2.0 Extraction from Relational Databases
 
-Dynocel extracts **OCEL 2.0** event logs from PostgreSQL using a declarative mapping: one SQL query per element,
-written in YAML. When the database schema changes, it shows which mapping rules are affected and proposes fixes for a
+Dynocel builds **OCEL 2.0** event logs from activities that applications send to its REST API, or directly from
+PostgreSQL. A declarative mapping, one SQL query per element written in YAML, decides what becomes an object or event. When the database schema changes, it shows which mapping rules are affected and proposes fixes for a
 person to approve.
 
 Status: 0.1.0, not stable yet. Tested on two systems with different shapes: a point-of-sale application with one
@@ -9,7 +9,17 @@ database, and a microservice ERP with 8 databases (3 process flows).
 
 ## Quick start
 
-With [Docker](https://docs.docker.com/get-docker/), from the root of this repository:
+With [Docker](https://docs.docker.com/get-docker/), from the root of this repository.
+
+As a service with a **REST API**, for applications in any language:
+
+```bash
+docker compose up -d --wait api      # then open http://localhost:8080/docs, key: example-only-secret
+```
+
+[REST API](docs/rest-api.md) shows how to send activities and get the log back.
+
+From the **command line**, reading a database:
 
 ```bash
 docker compose run --rm dynocel run --spec orders.yaml
@@ -24,6 +34,7 @@ events of one order.
 | Document | Content |
 |---|---|
 | [Getting started](docs/getting-started.md) | Tutorial: extract a log, change the schema, approve a fix, use your own database |
+| [REST API](docs/rest-api.md) | Run the service, send activities from any language, endpoints, API keys |
 | [Write a spec](docs/write-a-spec.md) | Map your own tables step by step |
 | [Architecture](docs/architecture.md) | Components, data flow, files, design decisions, limits |
 | [Troubleshooting](docs/troubleshooting.md) | Error messages and exit codes |
@@ -33,7 +44,7 @@ events of one order.
 Requires Python 3.10 or newer.
 
 ```bash
-pip install -e ".[export]"     # pm4py is used to write the log files
+pip install -e ".[server]"     # or ".[export]" for the command line only
 cd examples/orders
 dynocel run --spec orders.yaml --demo     # sample data, no database needed
 ```
@@ -55,6 +66,7 @@ A user with `SELECT` rights is enough; connections are always opened read-only.
 | `dynocel review approve <id> ... --reviewer name` | write the patch to `app.approved.yaml` |
 | `dynocel review reject <id> ... --reason "..."` | reject a proposal |
 | `dynocel trace --db log.sqlite [--oid so_1]` | trace of one object |
+| `dynocel serve --specs . --host 0.0.0.0` | REST API for every spec in the folder; needs `DYNOCEL_API_KEYS`, see [REST API](docs/rest-api.md) |
 
 `--state DIR` sets the folder for the baseline, proposals, history and logs (default `./output`). With `--demo`,
 everything is kept apart in `<state>/demo/`. Add `--text` to `review` for readable output instead of JSON.
@@ -71,6 +83,7 @@ Full example: [`examples/orders/orders.yaml`](examples/orders/orders.yaml).
 | `mapping`, `version` | name and version of the mapping |
 | `source.database` | application with one database: name of the env var holding its URL. Table names are used as they are |
 | `source.databases` | application with several databases: alias → env var name. Tables are read as `<alias>__<table>` |
+| `source.activities` | application that sends activities: activity type → required fields. See [REST API](docs/rest-api.md) |
 | `source.schema` | PostgreSQL schema, default `public` |
 | `source.demo` | optional, `<file>:<function>` returning `{table: DataFrame}`; the path is relative to the spec |
 | `source.optional` | tables/columns that may be missing; filled with empty tables/NULL |
@@ -88,7 +101,7 @@ Full example: [`examples/orders/orders.yaml`](examples/orders/orders.yaml).
 
 ## Limitations
 
-- PostgreSQL only. Every table in the schema is loaded into memory.
+- PostgreSQL is the only database it reads itself; other systems can send activities. All data is loaded into memory.
 - Changes between two `--pull` runs are not visible. A hard delete gets the time of the first pull without the row.
 - Automatic proposals cover renamed columns and new tables, not changes in process logic.
 

@@ -27,6 +27,8 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
+from . import activities
+
 EID, ACT, TIME = "ocel:eid", "ocel:activity", "ocel:timestamp"
 OID, OTYPE, QUAL = "ocel:oid", "ocel:type", "ocel:qualifier"
 FIELD, VALUE = "ocel:field", "ocel:value"
@@ -66,6 +68,10 @@ def check_spec(spec: dict) -> List[str]:
     src = spec.get("source") or {}
     if src.get("database") and src.get("databases"):
         err.append("source: use either `database` (one DB) or `databases` (several DBs), not both")
+    if "activities" in src:
+        if src.get("database") or src.get("databases"):
+            err.append("source: use either `activities` or a database, not both")
+        err += activities.check_source(src["activities"])
     if err:
         return err
     otypes = set(spec["objects"])
@@ -378,7 +384,7 @@ def database_urls(spec: dict, dotenv=None) -> Dict[str, str]:
     src = spec.get("source", {})
     dbs = {"": src["database"]} if src.get("database") else src.get("databases") or {}
     if not dbs:
-        raise SpecError("the spec has no source.database or source.databases (to run without a DB, use --demo)")
+        raise SpecError("the spec has no source.database, source.databases or source.activities (to run without a DB, use --demo)")
     missing = [f"{a} ({k})" if a else k for a, k in dbs.items() if not env.get(k)]
     if missing:
         raise SpecError("database URL is not set: " + ", ".join(missing))

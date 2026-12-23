@@ -14,7 +14,11 @@
 | `events without an E2O relation` | The object column of an event is NULL. Usually a JOIN did not match; check the join columns |
 | `No schema baseline yet` | Run `dynocel check --save` first |
 | A proposal fails the check `no reference: the old spec fails` | No baseline was saved before the schema changed, so the fix cannot be verified. Correct the spec by hand, then run `check --save` |
+| `DYNOCEL_API_KEYS is not set` or `entry 1 must look like ...` | `serve` needs at least one key: `name:secret:mappings`, with a secret of at least 16 characters and no `:` or `;` in it |
+| `serve` works in the container but not from your computer | Start it with `--host 0.0.0.0` and publish the port with `-p` |
+| `the source has no events to export` | No activities were received yet, or the tenant has no data |
 | `export needs pm4py` | Installed without the extra. Run `pip install ".[export]"` |
+| `serve needs FastAPI` | Run `pip install ".[server]"` |
 | Changes in the source code have no effect in Docker | Rebuild the image: `docker compose build` |
 
 Exit codes: `0` success, `1` `check` found a breaking change, `2` wrong input or no connection, `3` the rules do not

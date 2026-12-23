@@ -1,4 +1,5 @@
-# Runnable example: PostgreSQL with sample data + Dynocel. See docs/getting-started.md.
+# Runnable examples: the REST API (docs/rest-api.md), and PostgreSQL with sample data + the command line
+# (docs/getting-started.md).
 name: dynocel-example
 
 services:
@@ -15,6 +16,26 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # docker compose up api
+  api:
+    build: .
+    image: dynocel
+    command: ["serve", "--host", "0.0.0.0"]
+    user: "${DYNOCEL_UID:-1000}"
+    environment:
+      # name:secret:mappings; use your own random secret outside this example
+      DYNOCEL_API_KEYS: "example:example-only-secret:*"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./examples/tickets:/work
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
 
   dynocel:
     build: .

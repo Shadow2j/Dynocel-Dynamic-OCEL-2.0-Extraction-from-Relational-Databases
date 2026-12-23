@@ -1,0 +1,10 @@
+[
+  {"id": "a1", "type": "ticket.created", "occurred_at": "2026-03-02T08:00:00Z", "actor": "c7",
+   "data": {"ticket_id": 1, "customer_id": "c7", "subject": "Cannot log in"}},
+  {"id": "a2", "type": "ticket.assigned", "occurred_at": "2026-03-02T08:20:00Z", "actor": "lead",
+   "data": {"ticket_id": 1, "agent_id": "dewi"}},
+  {"id": "a3", "type": "ticket.created", "occurred_at": "2026-03-02T16:30:00+07:00", "actor": "c9",
+   "data": {"ticket_id": 2, "customer_id": "c9", "subject": "Invoice is wrong"}},
+  {"id": "a4", "type": "ticket.closed", "occurred_at": "2026-03-02T11:45:00Z", "actor": "dewi",
+   "data": {"ticket_id": 1, "resolution": "password reset"}}
+]

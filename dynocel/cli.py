@@ -11,6 +11,7 @@ COMMANDS = {
     "check": ("schema_check", "compare the source schema with the baseline"),
     "review": ("review", "proposed mapping changes: list, propose, approve, reject"),
     "trace": ("trace", "trace of one object from a log"),
+    "serve": ("server", "REST API for applications"),
 }
 
 
@@ -20,8 +21,8 @@ def main(argv=None) -> int:
         print("usage: dynocel <command> [--help]\n\n"
               + "\n".join(f"  {c:<8}{text}" for c, (_, text) in COMMANDS.items()))
         return 0 if argv[:1] in (["-h"], ["--help"]) else 2
-    module = importlib.import_module(f".{COMMANDS[argv[0]][0]}", __package__)
     try:
+        module = importlib.import_module(f".{COMMANDS[argv[0]][0]}", __package__)
         return module.main(argv[1:])
     except (SpecError, FileNotFoundError) as e:
         print(f"ERROR: {e}", file=sys.stderr)

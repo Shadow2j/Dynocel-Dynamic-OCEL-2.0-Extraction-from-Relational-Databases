@@ -1,7 +1,7 @@
 # Architecture
 
-Dynocel turns the rows of a relational database into an **OCEL 2.0** event log. What to extract is written in a YAML
-file (the *spec*), not in code. When the database schema changes, Dynocel finds the affected rules, proposes a fix,
+Dynocel turns activities sent by applications, or the rows of a relational database, into an **OCEL 2.0** event log.
+What to extract is written in a YAML file (the *spec*), not in code. When the source structure changes, Dynocel finds the affected rules, proposes a fix,
 tests it on the data, and applies it only after a person approves.
 
 ## Context
@@ -10,22 +10,22 @@ tests it on the data, and applies it only after a person approves.
 flowchart LR
     analyst([Process analyst]) -->|writes the spec, reviews proposals| dynocel
     spec[/YAML spec/] --> dynocel
-    db[(PostgreSQL<br/>one or more databases)] -->|SELECT only| dynocel[Dynocel CLI]
+    app[Application<br/>any language] <-->|"REST API: send activities,<br/>extract, read results"| dynocel[Dynocel<br/>service or CLI]
+    db[(PostgreSQL<br/>one or more databases)] -->|SELECT only| dynocel
     dynocel --> log[(OCEL 2.0 log<br/>SQLite or JSON)]
     log --> pm[Process mining tools<br/>such as pm4py]
-    app[Web application] -.->|optional: calls the CLI,<br/>reads its JSON output| dynocel
 ```
 
-Dynocel is a command-line program and a Python package. It has no server and no user interface. It never writes to
-the source database.
+Dynocel runs as a service with a REST API, or as a command-line program. Both use the same spec and the same code. It
+has no user interface of its own. It never writes to the source database.
 
 ## Framework and application
 
 | Dynocel provides (this repository) | The application provides |
 |---|---|
-| Reading PostgreSQL, running the rules, validation, export | The spec: which tables become objects and events |
-| Pull history, schema change detection, proposals, review | Database URLs with read access |
-| Command line and exit codes | The reviewer's decisions, and the schedule for `--pull` |
+| Storing activities, reading PostgreSQL, running the rules, validation, export | The spec: which activities or tables become objects and events |
+| Pull history, schema change detection, proposals, review | The activities it sends, or database URLs with read access |
+| REST API with keys per application, command line | Login and rights of its users, the user interface, the reviewer's decisions, the schedule |
 
 The package contains no table names or rules of any application. If a new application needs a change in `dynocel/`,
 the change must be useful to other applications too.
@@ -34,7 +34,10 @@ the change must be useful to other applications too.
 
 ```mermaid
 flowchart TB
-    cli[cli] --> run & check[schema_check] & review & trace
+    cli[cli] --> run & check[schema_check] & review & trace & server
+    server -->|starts commands<br/>as a process| cli
+    server --> activities
+    review --> activities
 
     subgraph extraction [Extraction]
         run --> engine
@@ -61,6 +64,8 @@ flowchart TB
 | Module | Responsibility |
 |---|---|
 | `cli` | Entry point; picks the command and prints errors |
+| `server` | The `serve` command: REST API, API keys, one operation at a time per mapping |
+| `activities` | Checks and stores the activities that applications send, and gives them to the rules as tables |
 | `engine` | Checks the spec, reads the source tables, runs the rules in SQLite, records lineage, builds the log tables |
 | `history` | Stores row versions at every `--pull` and exposes them to rules as `<table>__hist` |
 | `validate_ocel` | Checks the OCEL 2.0 constraints; an invalid log is never exported |
@@ -73,7 +78,30 @@ flowchart TB
 | `review` | Finds the active spec, creates proposals, verifies them, records approvals and rejections |
 | `trace` | The `trace` command: shows the events of one object |
 
-`pm4py` is only imported by `build_ocel`. Everything else needs pandas, PyYAML and psycopg2.
+`pm4py` is only imported by `build_ocel`, and FastAPI only by `server`. Everything else needs pandas, PyYAML and
+psycopg2.
+
+## Activities
+
+```mermaid
+sequenceDiagram
+    participant A as Application
+    participant S as server
+    participant F as activities.sqlite
+    participant R as run
+    A->>S: POST activities (X-API-Key)
+    S->>S: check type and fields against the spec
+    S->>F: store all or none, skip those received before
+    S->>A: stored and duplicates
+    A->>S: POST extract
+    S->>R: start
+    R->>F: read, one table per activity type
+    R->>R: rules, validation, export
+    S->>A: summary
+    A->>S: GET log, trace
+```
+
+An activity type is read as a table, so the rules, schema detection and proposals are the same for both kinds of source.
 
 ## Extraction
 
@@ -144,6 +172,8 @@ modified. Removing an entry from `app.approved.yaml` rolls that patch back.
 | `<state>/app/baseline_snapshot.json` | `check --save` and `review` | yes |
 | `<state>/app/last_active_frames.pkl` | `check --save` and `review approve` | yes; reference for verifying a rename |
 | `<state>/app/proposals.json` | `review` | yes |
+| `<state>/app/activities.sqlite` | `POST activities` | **yes, back it up**: it cannot be rebuilt |
+| `<state>/app/logs/` | `POST extract` | optional: `extract` creates it again |
 | `<state>/app/history.sqlite` | `run --pull` | **yes, back it up**: it cannot be rebuilt from the database |
 | `<state>/<mapping>.sqlite` | `run` | optional: `run` creates it again |
 
@@ -157,6 +187,8 @@ protected like the database itself.
 |---|---|---|
 | Declarative spec with SQL | The mapping can be read, reviewed and versioned without knowing Python | Logic that SQL cannot express is not supported |
 | Rules run in in-memory SQLite | Same result for every source; joins across databases; lineage without a SQL parser of our own | All tables must fit in memory; rules use the SQLite dialect |
+| Applications can send activities | Works for any language, and records who did what at the moment it happens | The application must be changed to send them |
+| The server starts each extraction as a process | A crash or memory problem does not stop the service | A few seconds to start each time |
 | Read directly from the database | No change to the source application | Values overwritten between two pulls are lost |
 | A person approves every patch | A wrong rename guess would silently corrupt the log | Someone must review |
 | Patches in a separate file | The hand-written spec keeps its comments; rollback is simple | The active mapping is spread over two files |
@@ -165,6 +197,9 @@ protected like the database itself.
 
 ## Security
 
+- The API needs a key, except `/health` and `/docs`. A key gives full access to its mappings; user rights are the
+  application's job. HTTPS is left to a reverse proxy.
+- Activities are checked before they are stored, so invalid input cannot block later extractions.
 - Database connections are set to read-only. Use an account that only has `SELECT` rights as a second barrier.
 - URLs come from environment variables or a `.env` file, never from the spec.
 - A spec with `source.demo` runs a Python file when `--demo` is used. Only use `--demo` with specs you trust.
@@ -173,7 +208,8 @@ protected like the database itself.
 
 ## Limits
 
-- PostgreSQL only. Every table in the schema is read, including those the spec does not use.
+- PostgreSQL is the only database that is read directly. Every table in the schema is read, including those the spec does not use.
 - Not measured yet on large databases. Memory use grows with the size of the schema's data.
 - A hard delete is only visible with `--pull`, and gets the time of the first pull without the row.
-- Only one process at a time should use a state folder.
+- Only one server or command at a time should use a state folder.
+- `POST extract` answers when the extraction is done; there is no job queue.
