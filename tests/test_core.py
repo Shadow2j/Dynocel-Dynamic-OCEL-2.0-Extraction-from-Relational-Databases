@@ -232,6 +232,15 @@ def test_review_text_output(app, capsys):
     assert capsys.readouterr().out.startswith("ERROR: Proposal not found")
 
 
+def test_json_export_keeps_changes_without_initial_value(app, tmp_path):
+    path, state, _ = app
+    out = tmp_path / "log.json"
+    assert cli.main(["run", "--spec", str(path), "--state", str(state), "--demo", "--json", str(out)]) == 0
+    changes = [(o["id"], a["value"]) for o in json.loads(out.read_text(encoding="utf-8"))["objects"]
+               for a in o.get("attributes", []) if not a["time"].startswith("1970")]
+    assert changes == [("so_2", "Cancelled")]
+
+
 def test_core_has_no_application_names():
     bad = re.compile(r"koperasi|kop\.env|\balur\b|\bpos\b|zava|salesorder", re.I)
     hits = [f"{p.name}:{i}" for p in (ROOT / "dynocel").glob("*.py")
